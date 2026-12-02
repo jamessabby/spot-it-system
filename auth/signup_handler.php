@@ -15,8 +15,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 }
 
 // ── 0. CSRF + CAPTCHA ────────────────────────────────────────────────────────
-// Both were UI-only before 2026-08-22: the token was emitted and never checked,
-// the CAPTCHA was a setTimeout that posted nothing. See config/security.php.
+// Both are verified on the server (config/security.php), not only shown on the form.
 if (!spotit_csrf_verify($_POST['csrf_token'] ?? null)) {
     ms_json([
         'success' => false,
@@ -66,18 +65,13 @@ if ($cfRawResult === false || $cfHttpCode !== 200 || !is_array($cfResult) || emp
 // ── 1. Collect & sanitize inputs ─────────────────────────────────────────────
 $full_name = trim($_POST['full_name'] ?? '');
 $email     = strtolower(trim($_POST['email']     ?? ''));
-$id_number = trim($_POST['id_number'] ?? '');
+$id_number = spotit_normalize_student_id((string)($_POST['id_number'] ?? ''));
 $password  = $_POST['password']  ?? '';
 $confirm   = $_POST['confirm_password'] ?? '';
 
-// PRIVILEGE ESCALATION FIX (2026-08-22).
-// $_POST['role'] used to be accepted with a ['student','staff'] whitelist, and
-// the signup page offered "Staff" in a role picker. Because login_handler.php
-// normalises the 'staff' role to an 'admin' SESSION (CLAUDE.md §2), anyone on
-// the internet could register themselves straight into the admin dashboard —
-// room data, user management, system logs, the donation purge.
-//
-// Self-registration is now ALWAYS 'student'. The submitted value is ignored
+// Self-registration is ALWAYS 'student'. login_handler.php turns a 'staff' role
+// into an admin session (CLAUDE.md §2), so accepting a submitted role would let
+// anyone sign themselves up into the admin dashboard. The submitted value is ignored
 // rather than validated, so re-adding a picker to the form cannot silently
 // re-open this. Staff and admin are provisioned by an existing admin, which is
 // what CLAUDE.md §2 said all along.
@@ -92,18 +86,32 @@ if (!ms_is_dlsud_email($email)) {
     ms_json(['success' => false, 'message' => 'Only @dlsud.edu.ph email addresses are accepted.']);
 }
 
-if (strlen($password) < 8) {
-    ms_json(['success' => false, 'message' => 'Password must be at least 8 characters.']);
+// Same five rules as the checklist on the page and as reset_password.php.
+// Previously only length was checked here.
+if ($problem = spotit_password_problem($password)) {
+    ms_json(['success' => false, 'message' => $problem]);
 }
 
 if ($password !== $confirm) {
     ms_json(['success' => false, 'message' => 'Passwords do not match.']);
 }
 
-// Validate ID number format (YYYY-NNNNN)
-if (!preg_match('/^\d{4}-\d{4,6}$/', $id_number)) {
-    ms_json(['success' => false, 'message' => 'Invalid university ID format. Use YYYY-NNNNN (e.g. 2021-00001).']);
+// 9-digit student number (config/security.php)
+if ($problem = spotit_student_id_problem($id_number)) {
+    ms_json(['success' => false, 'field' => 'id_number', 'message' => $problem]);
 }
+
+// ── 2b. Microsoft-verified signup ────────────────────────────────────────────
+// microsoft_callback.php does not create accounts; it stores the verified
+// identity in the SESSION and sends the user here. We trust it only when the
+// submitted email equals that session value (the email field is read-only on
+// the page, but the server is what enforces it). Nothing about Microsoft is
+// read from POST, so a forged form field cannot claim a Microsoft identity.
+$msPrefill = $_SESSION['ms_prefill'] ?? null;
+$viaMicrosoft = is_array($msPrefill)
+    && ($msPrefill['expires'] ?? 0) >= time()
+    && !empty($msPrefill['microsoft_id'])
+    && hash_equals((string)$msPrefill['email'], $email);
 
 // ── 3. Check if email already exists ─────────────────────────────────────────
 $stmt = $authPdo->prepare("SELECT id FROM users WHERE email = ? LIMIT 1");
@@ -130,10 +138,19 @@ try {
     // disable switch and carries its own message ("contact an administrator"),
     // which is the wrong thing to tell someone who just needs to click a link.
     // The two states are separate on purpose and login_handler checks both.
+    // A Microsoft-verified signup has already proven ownership of the
+    // mailbox, so it is stored verified and linked; a manual one is not.
     $authPdo->prepare(
-        "INSERT INTO users (full_name, email, id_number, password_hash, role, auth_provider, is_active, email_verified, created_at)
-         VALUES (?, ?, ?, ?, ?, 'manual', 1, 0, NOW())"
-    )->execute([$full_name, $email, $id_number, $password_hash, $role]);
+        "INSERT INTO users (full_name, email, id_number, password_hash, role, auth_provider, microsoft_id,
+                            is_active, email_verified, email_verified_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, NOW())"
+    )->execute([
+        $full_name, $email, $id_number, $password_hash, $role,
+        $viaMicrosoft ? 'microsoft' : 'manual',
+        $viaMicrosoft ? $msPrefill['microsoft_id'] : null,
+        $viaMicrosoft ? 1 : 0,
+        $viaMicrosoft ? date('Y-m-d H:i:s') : null,
+    ]);
 
     $new_user_id = (int)$authPdo->lastInsertId();
 
@@ -157,10 +174,21 @@ try {
 // ── 8. Log registration in monitoring logs (non-blocking) ─────────────────────
 try {
     $monitorPdo->prepare(
-        "INSERT INTO monitoring_logs (event_type, event_message, logged_at)
-         VALUES ('user_registered', ?, NOW())"
-    )->execute(["New {$role} registered: {$email}"]);
+        "INSERT INTO monitoring_logs (event_type, event_message, triggered_by, logged_at)
+         VALUES ('user_registered', ?, ?, NOW())"
+    )->execute(["New {$role} registered: {$email}", $new_user_id ?: null]);
 } catch (Throwable $e) { /* non-critical */ }
+
+// ── 9a. Microsoft path: no confirmation email needed, sign in now ────────────
+if ($viaMicrosoft) {
+    unset($_SESSION['ms_prefill']);
+    ms_set_session(['id' => $new_user_id, 'role' => $role, 'full_name' => $full_name, 'email' => $email]);
+    ms_json([
+        'success'  => true,
+        'message'  => 'Account created and linked to your Microsoft sign-in.',
+        'redirect' => 'dashboard-student.php',
+    ]);
+}
 
 // ── 9. Send the verification link ─────────────────────────────────────────────
 // The account exists either way. If mail fails we say so plainly and point at

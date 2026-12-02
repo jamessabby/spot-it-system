@@ -48,15 +48,19 @@ if (!$det) {
 }
 
 // ── PHYSICAL CAMERA PRESENCE VALIDATION ─────────────────────────────────────────
+// Only while that camera's detector is reporting: the live-state file is left
+// behind when a detector stops (and camera 1's file is not per room), so an old
+// reading must not block staff who have the item in hand.
 if ($new_status === 'recovered') {
-    $roi_state_file = __DIR__ . '/../photos/live_roi_state.json';
-    if (file_exists($roi_state_file)) {
-        $live_state = json_decode(file_get_contents($roi_state_file), true);
+    require_once __DIR__ . '/detector_state.php';
+    $camNo = (int)($det['camera_no'] ?? 1) === 2 ? 2 : 1;
+    if (detector_health(detector_key((string)($det['room_id'] ?? ''), $camNo))['online']) {
+        $live_state = detector_room_live_state((string)($det['room_id'] ?? ''));   // both cameras
         $zone = $det['object_zone'] ?? $det['object_type'] ?? '';
         if (is_array($live_state) && isset($live_state[$zone]) && !empty($live_state[$zone]['is_missing'])) {
             ms_json([
                 'success' => false,
-                'message' => "Cannot mark zone '{$zone}' as Recovered: Physical camera stream detects the item is still missing from the ROI box."
+                'message' => "Cannot record '{$zone}' as recovered: the camera still sees the zone as empty. Put the item back in its zone, or check the camera view."
             ], 400);
         }
     }
@@ -87,10 +91,12 @@ try {
 
     // Signal main.py to clear active events memory when item is marked recovered or dismissed
     if (in_array($new_status, ['recovered', 'dismissed'], true)) {
-        $mode_file = __DIR__ . '/../detection_mode.json';
+        $mode_file = __DIR__ . '/../data/detection_mode.json';
         if (file_exists($mode_file)) {
             $mode_data = @json_decode(file_get_contents($mode_file), true) ?: [];
             $mode_data['reset_paused'] = true;
+            require_once __DIR__ . '/detector_state.php';
+            $mode_data = detector_tag_signal($mode_data, 'reset', (string)($det['room_id'] ?? ''));
             $mode_data['updated_at']   = date('Y-m-d H:i:s');
             @file_put_contents($mode_file, json_encode($mode_data, JSON_PRETTY_PRINT));
         }
@@ -99,19 +105,6 @@ try {
 } catch (PDOException $e) {
     ms_json(['success' => false, 'message' => 'Failed to update detection status.'], 500);
 }
-
-// ── [G6 FIXED] monitoring_logs with room_id AND triggered_by ─────────────────
-try {
-    $monitorPdo->prepare(
-        "INSERT INTO monitoring_logs
-           (room_id, event_type, event_message, triggered_by, logged_at)
-         VALUES (?, 'status_update', ?, ?, NOW())"
-    )->execute([
-        $det['room_id'],
-        "Detection #{$detection_id} → {$new_status} by {$actorName} (ID:{$actorId}). Notes: {$notes}",
-        $actorId,
-    ]);
-} catch (Throwable $e) { /* non-critical — continue */ }
 
 // ── Registered equipment vs. unregistered item (see auth/event_kinds.php) ─────
 // Only a staff "recovered" on an UNREGISTERED item creates a claimable
@@ -126,14 +119,19 @@ if ($new_status === 'recovered' && $eventKind === EVENT_KIND_UNREGISTERED) {
     } catch (Throwable $e) { /* treat as not present; insert below is still guarded */ }
 }
 $recoveryPlan = ms_recovery_plan($eventKind, $new_status, $alreadyInLostFound);
-if ($recoveryPlan['log']) {
-    try {
-        $monitorPdo->prepare(
-            "INSERT INTO monitoring_logs (room_id, event_type, event_message, triggered_by, logged_at)
-             VALUES (?, 'status_update', ?, ?, NOW())"
-        )->execute([$det['room_id'], "Detection #{$detection_id}: {$recoveryPlan['log']}", $actorId]);
-    } catch (Throwable $e) { /* non-critical */ }
-}
+// One log line per action: who changed which alert, plus what that meant for the item.
+try {
+    $monitorPdo->prepare(
+        "INSERT INTO monitoring_logs (room_id, event_type, event_message, triggered_by, logged_at)
+         VALUES (?, 'status_update', ?, ?, NOW())"
+    )->execute([
+        $det['room_id'],
+        "Detection #{$detection_id} → {$new_status} by {$actorName} (ID:{$actorId})."
+            . ($recoveryPlan['log'] ? " {$recoveryPlan['log']}" : '')
+            . ($notes !== '' ? " Notes: {$notes}" : ''),
+        $actorId,
+    ]);
+} catch (Throwable $e) { /* non-critical */ }
 
 // ── [G7 FIXED] If recovered: create recovered_items with all required fields ──
 if ($recoveryPlan['create_claimable']) {

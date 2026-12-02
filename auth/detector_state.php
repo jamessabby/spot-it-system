@@ -33,6 +33,78 @@ function detector_clean_room(?string $roomId): string
     return preg_match('/^[A-Z0-9_-]{1,32}$/', $roomId) ? $roomId : '';
 }
 
+// ── Second camera ────────────────────────────────────────────────
+//
+// A room may have two cameras: camera 1 = LEFT side, camera 2 = RIGHT side.
+// Each camera runs its own copy of main.py with its own files. Camera 1 keeps
+// the room's existing names exactly (data/rois/MLH305.json, live_MLH305.jpg,
+// runtime/detector_MLH305.json ...), so single-camera rooms are untouched.
+// Camera 2 uses the key "<ROOM>_CAM02" for every per-camera file. That key
+// passes detector_clean_room(), so every file-keyed endpoint (heartbeat, live
+// frame, config, commands, suggestions) serves camera 2 with no new code.
+// Only database-facing code splits the key back into (room, camera).
+
+const DETECTOR_CAM2_SUFFIX = '_CAM02';
+
+/** "MLH305", 2 -> "MLH305_CAM02";  "MLH305", 1 -> "MLH305". */
+function detector_key(string $roomId, int $camera = 1): string
+{
+    $room = detector_clean_room($roomId);
+    return ($room !== '' && $camera === 2) ? $room . DETECTOR_CAM2_SUFFIX : $room;
+}
+
+/** "MLH305_CAM02" -> ["MLH305", 2];  "MLH305" -> ["MLH305", 1]. */
+function detector_parse_key(?string $key): array
+{
+    $k = detector_clean_room($key);
+    if ($k !== '' && str_ends_with($k, DETECTOR_CAM2_SUFFIX)) {
+        return [substr($k, 0, -strlen(DETECTOR_CAM2_SUFFIX)), 2];
+    }
+    return [$k, 1];
+}
+
+/** camera=2 from the request (anything else, including absent, is camera 1). */
+function detector_camera_param(): int
+{
+    $c = strtoupper(trim((string) ($_REQUEST['camera'] ?? $_REQUEST['camera_no'] ?? '1')));
+    return in_array($c, ['2', 'CAM02', 'R', 'RIGHT'], true) ? 2 : 1;
+}
+
+/** Display side for a camera number. */
+function detector_camera_side(int $camera): string
+{
+    return $camera === 2 ? 'RIGHT' : 'LEFT';
+}
+
+/** live_roi_state file for a key: camera 1 keeps the original single file. */
+function detector_live_state_file(string $key): string
+{
+    [, $cam] = detector_parse_key($key);
+    return __DIR__ . '/../data/' . ($cam === 2 ? "live_roi_state_{$key}.json" : 'live_roi_state.json');
+}
+
+/**
+ * Live per-zone state for a room: camera 1's file merged with camera 2's
+ * (labels are L_/R_ prefixed in two-camera rooms, so keys never collide).
+ * Each entry gains 'camera' => 1|2. One-camera rooms read exactly one file.
+ */
+function detector_room_live_state(string $roomId): array
+{
+    $room = detector_clean_room($roomId);
+    $out = [];
+    foreach ([1, 2] as $cam) {
+        $file = detector_live_state_file(detector_key($room, $cam));
+        if (!is_readable($file)) continue;
+        $data = json_decode((string) @file_get_contents($file), true);
+        if (!is_array($data)) continue;
+        foreach ($data as $zone => $z) {
+            if (is_array($z)) $z['camera'] = $cam;
+            $out[$zone] = $z;
+        }
+    }
+    return $out;
+}
+
 // ── Paths ─────────────────────────────────────────────────────────────────────
 
 function detector_state_file(string $roomId): string
@@ -43,15 +115,13 @@ function detector_state_file(string $roomId): string
 /** The ROI definition file main.py reads. DESK is the sandbox's special case. */
 function detector_roi_file(string $roomId): string
 {
-    $root = __DIR__ . '/../';
-    return $roomId === 'DESK' ? $root . 'rois.json' : $root . "rois_{$roomId}.json";
+    return __DIR__ . "/../data/rois/{$roomId}.json";
 }
 
 /** The baseline main.py calibrates against. */
 function detector_ref_image_file(string $roomId): string
 {
-    $root = __DIR__ . '/../photos/';
-    return $roomId === 'DESK' ? $root . 'ref_image.jpg' : $root . "ref_image_{$roomId}.jpg";
+    return __DIR__ . "/../data/baselines/{$roomId}.jpg";
 }
 
 /** Byte-identical copy of the baseline that the ROI editor draws on. */
@@ -62,7 +132,7 @@ function detector_baseline_copy_file(string $roomId): string
 
 function detector_mode_file(): string
 {
-    return __DIR__ . '/../detection_mode.json';
+    return __DIR__ . '/../data/detection_mode.json';
 }
 
 // ── Atomic write ──────────────────────────────────────────────────────────────
@@ -216,6 +286,21 @@ function detector_viewers_active(string $roomId): bool
     return (time() - (int) ($s['last_viewer_request'] ?? 0)) <= LIVE_VIEWER_TTL_SEC;
 }
 
+// ── Room-tagged signals ─────────────────────────────────────────
+// reset_paused / reset_rois / clear_alerts in detection_mode.json carry an id and
+// the room they are for. With several detectors running (two cameras per room,
+// several rooms) each one pinned to a room acts once per new id for its own room
+// and leaves the shared flags alone, so no detector consumes another room's signal.
+// A detector started WITHOUT a room argument ignores these fields.
+// $kind: 'reset' (reset_paused / reset_rois) or 'clear' (clear_alerts).
+// $roomId '' = every room (system-wide reset).
+function detector_tag_signal(array $dm, string $kind, string $roomId = ''): array
+{
+    $dm[$kind . '_signal_id']   = bin2hex(random_bytes(6));
+    $dm[$kind . '_signal_room'] = strtoupper(trim($roomId));
+    return $dm;
+}
+
 // ── Heartbeat ─────────────────────────────────────────────────────────────────
 
 function detector_record_heartbeat(string $roomId, array $data): void
@@ -246,6 +331,8 @@ function detector_health(string $roomId): array
         'fps'          => $hb['fps'] ?? null,
         'camera'       => $hb['camera'] ?? null,
         'deploy'       => $hb['deploy'] ?? null,
+        // Lights off on this camera (main.py): detection on hold. Only while the heartbeat is live.
+        'lighting'     => ($age !== null && $age <= DETECTOR_OFFLINE_SEC && ($hb['lighting'] ?? 'ok') === 'off') ? 'off' : 'ok',
         // WEB-07: what the viewer should actually say about the picture.
         'feed_state'        => $feed['state'],
         'feed_message'      => $feed['message'],

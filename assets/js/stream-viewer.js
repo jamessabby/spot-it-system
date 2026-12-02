@@ -107,11 +107,12 @@ function initLiveFrameStream(containerId, roomId) {
     offline: {
       spin: false,
       glyph: 'fa-video-slash',
+      image: true,
       title: 'No live feed',
       desc: 'The detector for this room is not sending frames. Monitoring is paused, '
           + 'so items are not being checked right now.',
-      hint: 'Check that the detector is running on the lab PC.\n'
-          + 'Windows service:  nssm restart SpotItDetector'
+      hint: 'Switch the Detector on in Room Cameras (on the lab PC),\n'
+          + 'or as a Windows service:  nssm restart SpotItDetector'
     },
     standby: {
       spin: false,
@@ -125,6 +126,7 @@ function initLiveFrameStream(containerId, roomId) {
     camera_offline: {
       spin: false,
       glyph: 'fa-video-slash',
+      image: true,
       title: 'Camera offline — not live',
       desc: 'The detector is running, but the camera has stopped sending new frames. '
           + 'Items are not being checked right now.',
@@ -137,6 +139,7 @@ function initLiveFrameStream(containerId, roomId) {
       hint: ''
     },
     no_camera: {
+      image: true,
       spin: false,
       glyph: 'fa-video-slash',
       title: 'No camera assigned',
@@ -144,6 +147,23 @@ function initLiveFrameStream(containerId, roomId) {
       hint: 'Room Setup  ->  assign a camera to this room'
     }
   };
+
+  // Lights off on this camera (detector heartbeat "lighting"): a strip over the
+  // picture saying detection is on hold. It goes away by itself when the light is back.
+  let lightBanner = container.querySelector('.sv-lights-off');
+  if (!lightBanner) {
+    lightBanner = document.createElement('div');
+    lightBanner.className = 'sv-lights-off';
+    lightBanner.setAttribute('role', 'status');
+    lightBanner.style.cssText =
+      'position:absolute; left:10px; right:10px; bottom:10px; z-index:8; display:none; align-items:center; gap:10px;' +
+      'padding:9px 12px; border-radius:8px; background:rgba(20,16,4,.86); color:#ffd666;' +
+      'font-size:.82rem; line-height:1.35; box-shadow:0 2px 10px rgba(0,0,0,.35);';
+    lightBanner.innerHTML = '<i class="fa-solid fa-lightbulb" style="font-size:1rem;opacity:.9"></i>' +
+      '<span><b style="color:#ffe08a">Lights off.</b> Detection on hold; it resumes when the light is back.</span>';
+    container.appendChild(lightBanner);
+  }
+  function showLightsOff(on) { lightBanner.style.display = on ? 'flex' : 'none'; }
 
   // detector_heartbeat.php feed_state -> overlay. LIVE shows the picture.
   const FEED_TO_OVERLAY = {
@@ -154,13 +174,53 @@ function initLiveFrameStream(containerId, roomId) {
   };
   let feedState = 'LIVE';   // until the server says otherwise
 
+  let lastOverlay = null;
+  // Re-lay the overlay when the tile changes size (full screen, one/two-camera view).
+  if (window.ResizeObserver) {
+    new ResizeObserver(() => { if (lastOverlay) showOverlay(...lastOverlay); }).observe(container);
+  }
+
   function showOverlay(stateName, detail = '') {
+    lastOverlay = stateName === null ? null : [stateName, detail];
     if (stateName === null) { offlineOverlay.style.display = 'none'; return; }
 
     const s = OVERLAY_STATES[stateName] || OVERLAY_STATES.connecting;
     const spin  = offlineOverlay.querySelector('.ov-spin');
     const glyph = offlineOverlay.querySelector('.ov-glyph');
     const hint  = offlineOverlay.querySelector('.ov-hint');
+
+    // States marked `image` use the "Camera Offline" picture, which already
+    // carries the icon and heading; only the cause and the fix are added, in a
+    // strip along the bottom, so nothing is said twice.
+    const pic = !!s.image;
+    offlineOverlay.style.backgroundImage = pic
+      ? "linear-gradient(to top, rgba(8,12,16,.94) 0%, rgba(8,12,16,.6) 30%, rgba(8,12,16,0) 55%), url('../assets/images/icons/camera-offline.jpg')"
+      : 'radial-gradient(circle at 50% 42%, rgba(255,255,255,.05), transparent 62%)';
+    offlineOverlay.style.backgroundSize = 'cover';
+    offlineOverlay.style.backgroundPosition = 'center';
+    offlineOverlay.style.justifyContent = pic ? 'flex-end' : 'center';
+    offlineOverlay.querySelector('.ov-icon').style.display  = pic ? 'none' : 'flex';
+    offlineOverlay.querySelector('.ov-title').style.display = pic ? 'none' : '';
+    offlineOverlay.querySelector('.ov-desc').style.color = pic ? '#e6ebef' : '';
+    // Compact strip over the picture so it stays clear of the picture's own heading.
+    offlineOverlay.style.paddingBottom = pic ? '12px' : '';
+    offlineOverlay.querySelector('.ov-desc').style.fontSize = pic ? '.72rem' : '';
+    offlineOverlay.querySelector('.ov-desc').style.maxWidth = pic ? '520px' : '';
+    hint.style.marginTop = pic ? '6px' : '';
+    hint.style.padding = pic ? '4px 10px' : '';
+    hint.style.fontSize = pic ? '.62rem' : '';
+    hint.style.color      = pic ? '#c9d1d8' : '';
+    hint.style.background = pic ? 'rgba(255,255,255,.08)' : '';
+    hint.style.borderColor = pic ? 'rgba(255,255,255,.18)' : '';
+    // Small tiles (two cameras side by side): the strip would run into the
+    // picture's own heading, so keep two short lines and put the rest in a tooltip.
+    const compact = pic && container.clientWidth > 0 && container.clientWidth < 640;
+    const desc = offlineOverlay.querySelector('.ov-desc');
+    desc.style.display = compact ? '-webkit-box' : '';
+    desc.style.webkitLineClamp = compact ? '2' : '';
+    desc.style.webkitBoxOrient = compact ? 'vertical' : '';
+    desc.style.overflow = compact ? 'hidden' : '';
+    if (compact) desc.style.fontSize = '.66rem';
 
     spin.style.display  = s.spin ? 'block' : 'none';
     glyph.style.display = s.spin ? 'none'  : 'block';
@@ -169,9 +229,11 @@ function initLiveFrameStream(containerId, roomId) {
     offlineOverlay.querySelector('.ov-title').textContent = s.title;
     offlineOverlay.querySelector('.ov-desc').textContent  = detail ? `${s.desc} ${detail}` : s.desc;
 
-    if (s.hint) {
+    offlineOverlay.title = compact ? s.desc + (s.hint ? '\n\n' + s.hint : '') : '';
+    if (s.hint && !compact) {
       hint.style.display = 'block';
-      hint.textContent = s.hint;
+      // Camera 2 runs as its own service (deploy/windows/install-service.ps1 -Camera 2).
+      hint.textContent = /_CAM02$/.test(roomId) ? s.hint.replace('SpotItDetector', 'SpotItDetector-CAM02') : s.hint;
       hint.style.whiteSpace = 'pre-line';
     } else {
       hint.style.display = 'none';
@@ -241,12 +303,13 @@ function initLiveFrameStream(containerId, roomId) {
         const h = (d && d.health) || {};
         if (!h.feed_state) return;           // older server: keep previous behaviour
         feedState = h.feed_state;
+        showLightsOff(feedState === 'LIVE' && h.lighting === 'off');
         if (feedState === 'LIVE') {
           if (consecutiveErrors === 0) showOverlay(null);
           return;
         }
         const detail = h.last_frame_time
-          ? `Last frame: ${h.last_frame_time} (${h.frame_age_seconds}s ago).`
+          ? `Last frame: ${h.last_frame_time} (${svAge(h.frame_age_seconds)}).`
           : '';
         showOverlay(FEED_TO_OVERLAY[feedState] || 'offline', detail);
       })
@@ -274,4 +337,13 @@ function initLiveFrameStream(containerId, roomId) {
       if (presenceTimer) clearInterval(presenceTimer);
     }
   };
+}
+
+// "45 s ago", "12 min ago", "3 h ago", "6 days ago" for the offline overlay.
+function svAge(sec) {
+  sec = Math.max(0, Math.round(+sec || 0));
+  if (sec < 60) return `${sec} s ago`;
+  if (sec < 3600) return `${Math.round(sec / 60)} min ago`;
+  if (sec < 172800) return `${Math.round(sec / 3600)} h ago`;
+  return `${Math.round(sec / 86400)} days ago`;
 }

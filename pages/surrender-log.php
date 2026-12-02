@@ -1,222 +1,181 @@
 <?php
 /**
- * S.P.O.T.-IT — Surrender Log
- * pages/surrender-log.php
- * MICROSERVICES: No SQL. All data from auth/ handlers via JS.
+ * S.P.O.T.-IT — Surrender Log (hand-ins at the Dispensing Room)
+ * pages/surrender-log.php · styles: assets/css/pages/surrender-log.css
+ *
+ * Someone walks up and hands in an item they found: staff record it here from
+ * the paper slip. Saving creates the Lost & Found item at once (claimable), and
+ * a surrender_logs row saying who handed it in and who received it.
+ * The one hand-in form of the site: the Claiming Station links here (?new=1
+ * opens the form). Reads auth/get_surrender_logs.php, writes
+ * auth/record_surrender.php. No SQL here.
  */
-require_once __DIR__ . '/../config/env.php';
-require_once __DIR__ . '/_guard.php';
+require_once __DIR__ . '/../auth/service_bootstrap.php';
+require_once __DIR__ . '/partials/guard.php';
 spotit_require_admin();
 
 $active_page = 'surrender';
-$user_role   = $_SESSION['user_role'] ?? 'student';
+$user_role   = $_SESSION['user_role'] ?? 'admin';
+$e = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
+$rooms = array_values(array_filter(ms_rooms_for_list($monitorPdo), fn($r) => $r['is_active']));
 ?>
 <!DOCTYPE html>
 <html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/>
-  <title>Surrender Log — S.P.O.T.-IT</title>
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800;900&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/>
+  <title>Surrender Log | S.P.O.T.-IT</title>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Atkinson+Hyperlegible+Next:ital,wght@0,300..800;1,400&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet"/>
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet"/>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.6.0/css/all.min.css"/>
-  <link rel="stylesheet" href="../assets/css/dashboard.css"/>
-  <link rel="stylesheet" href="../assets/css/notifications.css"/>
-  <link rel="stylesheet" href="../assets/css/skeleton.css"/>
-  <script>(function(){document.documentElement.setAttribute('data-theme',localStorage.getItem('spotit_theme')||'light')})();</script>
+  <link rel="stylesheet" href="<?= spotit_asset('css/dashboard.css') ?>"/>
+  <link rel="stylesheet" href="<?= spotit_asset('css/pages/surrender-log.css') ?>"/>
+  
+  <link rel="icon" href="../assets/images/brand/favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" href="../assets/images/brand/apple-touch-icon.png">
 </head>
-<body data-skeleton="dashboard">
-<script src="../assets/js/skeleton.js"></script>
+<body>
 <div class="app-shell">
-  <?php include '_sidebar.php'; ?>
+  <?php include __DIR__ . '/partials/sidebar.php'; ?>
   <div class="main-content">
     <div class="topbar">
-      <button class="tb-btn tb-hamburger" id="hamburgerBtn" onclick="toggleSidebar()">
-        <i class="fa-solid fa-bars"></i>
-      </button>
-      <div>
-        <span class="topbar-title">Surrender Log</span>
-      </div>
-      <div class="topbar-right">
-        <span style="font-family:var(--font-mono);font-size:.7rem;color:var(--text-dim);" id="liveClock"></span>
-        <button class="tb-btn notif-bell-wrap" onclick="toggleNotifPanel()" title="Notifications">
-          <i class="fa-solid fa-bell"></i>
-          <div class="notif-bell-dot" id="notifDot"></div>
-        </button>
-        <button class="tb-btn" onclick="toggleTheme()"><i class="fa-solid fa-circle-half-stroke"></i></button>
-      </div>
+      <button class="tb-btn tb-hamburger" id="hamburgerBtn" onclick="toggleSidebar()"><i class="fa-solid fa-bars"></i></button>
+      <div><span class="topbar-title">Surrender Log</span><span class="topbar-sub">Items handed in at the Dispensing Room</span></div>
+      <div class="topbar-right"></div>
     </div>
-    <div class="page-body">
 
-      <!-- Page header -->
-      <div style="display:flex;align-items:center;gap:14px;margin-bottom:22px;">
-        <div style="width:48px;height:48px;border-radius:12px;background:var(--green-pale);
-                    color:var(--green-main);display:flex;align-items:center;justify-content:center;font-size:1.1rem;">
-          <i class="fa-solid fa-inbox"></i>
-        </div>
-        <div>
-          <div style="font-family:var(--font-display);font-size:1.05rem;font-weight:800;color:var(--text-primary);">Surrender Log</div>
-          <div style="font-size:.78rem;color:var(--text-muted);font-weight:300;">CEAT Building · S.P.O.T.-IT</div>
-        </div>
+    <div class="page-body sl-page">
+      <div class="sl-bar">
+        <label class="sl-search"><i class="fa-solid fa-magnifying-glass"></i>
+          <input type="search" id="slSearch" placeholder="Search item, person, room…" aria-label="Search the surrender log" oninput="slFilter()"/></label>
+        <span class="sl-count" id="slCount"></span>
+        <button class="btn btn-primary btn-sm" onclick="openSurrender()"><i class="fa-solid fa-plus"></i> Record a hand-in</button>
       </div>
 
-      
-      <div class="card">
-        <div class="card-head">
-          <div class="card-title"><i class="fa-solid fa-inbox"></i> Surrender Log</div>
-          <button class="btn btn-primary btn-sm" onclick="openModal('surrenderModal')">
-            <i class="fa-solid fa-plus"></i> Record Surrender
-          </button>
-        </div>
-        <table class="data-table" id="surrenderTable">
-          <thead><tr><th>Date</th><th>Item Description</th><th>Surrendered By</th><th>Room / Location</th><th>Condition</th><th>Processed By</th><th>Status</th><th></th></tr></thead>
-          <tbody id="surrenderBody">
-            <tr><td colspan="8" style="text-align:center;padding:2rem;color:var(--text-dim);font-size:.8rem;">Loading surrender records…</td></tr>
+      <div class="sl-table-wrap">
+        <table class="sl-table">
+          <thead><tr><th>Received</th><th>Item</th><th>Handed in by</th><th>Where it was found</th><th>Condition</th><th>Received by</th><th>Now</th></tr></thead>
+          <tbody id="slBody">
+            <tr><td colspan="7" class="sl-empty">Loading…</td></tr>
           </tbody>
         </table>
       </div>
-      <div class="modal-overlay" id="surrenderModal" onclick="if(event.target===this)closeModal('surrenderModal')">
-        <div class="modal-box" style="max-width:480px;">
-          <div class="modal-head">
-            <div class="modal-title">Record Item Surrender</div>
-            <div class="modal-close" onclick="closeModal('surrenderModal')"><i class="fa-solid fa-xmark"></i></div>
-          </div>
-          <div class="modal-body">
-            <div class="form-group"><label class="form-label">Item Description *</label><input type="text" class="form-control" id="sItemDesc" placeholder="e.g. Black umbrella with hook handle"/></div>
-            <div class="form-group"><label class="form-label">Found Location *</label><input type="text" class="form-control" id="sLocation" placeholder="e.g. MLH 306 Workstation 5"/></div>
-            <div class="form-group"><label class="form-label">Item Condition</label>
-              <select class="form-control" id="sCondition"><option>Good</option><option>Damaged</option><option>Incomplete</option></select></div>
-            <div class="form-group"><label class="form-label">Surrendered By (optional)</label><input type="text" class="form-control" id="sSurrenderedBy" placeholder="Name of person surrendering item"/></div>
-            <div class="modal-actions">
-              <button class="modal-btn dismiss" onclick="closeModal('surrenderModal')">Cancel</button>
-              <button class="modal-btn recover" onclick="recordSurrender()"><i class="fa-solid fa-check"></i> Record</button>
-            </div>
-          </div>
-        </div>
+      <p class="sl-note"><i class="fa-solid fa-circle-info"></i> Saving a hand-in lists the item in Lost &amp; Found right away, so its owner can claim it at the Claiming Station.</p>
+    </div>
+  </div>
+</div>
+
+<?php /* Record a hand-in: the same details as the paper slip. */ ?>
+<div class="modal-overlay" id="surrenderModal" onclick="if(event.target===this)closeModal('surrenderModal')">
+  <div class="modal-box sl-modal">
+    <div class="modal-head"><div class="modal-title">Record a hand-in</div><div class="modal-close" onclick="closeModal('surrenderModal')"><i class="fa-solid fa-xmark"></i></div></div>
+    <form class="modal-body sl-form" id="surrenderForm" onsubmit="submitSurrender(event)" novalidate>
+      <div class="sl-sec">The item</div>
+      <div class="sl-grid">
+        <label><span>Item *</span><input name="item_name" required maxlength="100" placeholder="e.g. Umbrella"/></label>
+        <label><span>Condition</span><select name="condition"><option>Good</option><option>Damaged</option><option>Incomplete</option></select></label>
+      </div>
+      <label><span>Description *</span><textarea name="item_description" required rows="3" maxlength="1000" placeholder="Colour, brand, markings, what's inside…"></textarea></label>
+      <div class="sl-grid">
+        <label><span>Room</span><select name="room_id"><option value="">Not a monitored room</option>
+          <?php foreach ($rooms as $r): ?><option value="<?= $e($r['room_id']) ?>"><?= $e($r['room_id']) ?></option><?php endforeach; ?></select></label>
+        <label><span>Exact spot *</span><input name="found_location" required maxlength="200" placeholder="e.g. back row, under desk 12"/></label>
       </div>
 
-    </div>
-  </div>
-</div>
-<!-- Notification Panel -->
-<div class="notif-panel" id="notifPanel">
-  <div class="notif-panel-head">
-    <div class="notif-panel-title"><i class="fa-solid fa-bell"></i> Notifications
-      <span class="notif-count-badge" id="notifCount">0</span></div>
-    <div class="notif-panel-actions">
-      <button class="btn btn-sm" onclick="markAllNotifsRead()" style="font-size:.66rem;"><i class="fa-solid fa-check-double"></i> All read</button>
-      <a href="notifications.php" class="btn btn-sm" style="font-size:.66rem;"><i class="fa-solid fa-expand"></i> View all</a>
-      <button class="tb-btn" onclick="toggleNotifPanel()" style="width:28px;height:28px;"><i class="fa-solid fa-xmark"></i></button>
-    </div>
-  </div>
-  <div class="notif-panel-body" id="notifList">
-    <div class="notif-empty" id="notifEmpty"><i class="fa-solid fa-bell-slash"></i><h4>All caught up!</h4></div>
-  </div>
-  <div class="notif-panel-foot">
-    <a href="notifications.php" style="font-family:var(--font-display);font-size:.7rem;font-weight:700;color:var(--green-main);text-decoration:none;margin-left:auto;">View full history <i class="fa-solid fa-arrow-right" style="font-size:.6rem;"></i></a>
-  </div>
-</div>
-<div class="notif-backdrop" id="notifBackdrop" onclick="toggleNotifPanel()"></div>
-<div class="toast-stack" id="toastStack"></div>
-<script src="../assets/js/spotit.js"></script>
-<script>
-startLiveClock('liveClock');
-function toggleNotifPanel() {
-  const p = document.getElementById('notifPanel');
-  const b = document.getElementById('notifBackdrop');
-  window._notifPanelOpen = !window._notifPanelOpen;
-  p.classList.toggle('open', window._notifPanelOpen);
-  b.classList.toggle('open', window._notifPanelOpen);
-  if (window._notifPanelOpen) loadNotifPanel();
-}
+      <div class="sl-sec">Handed in by</div>
+      <div class="sl-grid">
+        <label><span>Name</span><input name="surrendered_by" maxlength="200" placeholder="Blank if they'd rather not say"/></label>
+        <label><span>Student number</span><input name="surrenderer_id" maxlength="9" inputmode="numeric" placeholder="9 digits"/></label>
+      </div>
+      <div class="sl-role"><span>They are</span>
+        <label><input type="radio" name="source" value="student" checked/> Student</label>
+        <label><input type="radio" name="source" value="staff"/> Staff</label>
+        <label><input type="radio" name="source" value="faculty"/> Faculty</label>
+      </div>
 
-/* ══════════════════════════════════════
-   SURRENDER LOG — list + record
-   Phase 2A: this page used to show "Loading surrender records..." forever
-   (nothing ever populated the table) and its Record button called an
-   undefined recordSurrender(). Both are real now, against
-   auth/get_surrender_logs.php and auth/record_surrender.php.
-══════════════════════════════════════ */
-const STATUS_LABELS = {
-  recovered:           { text: 'Available',     cls: 'badge-ok' },
-  pending_claim:       { text: 'Pending Claim',  cls: 'badge-warn' },
-  claimed:             { text: 'Claimed',        cls: 'badge-muted' },
-  unclaimed_archived:  { text: 'Archived',       cls: 'badge-muted' },
-  unknown:             { text: 'Unknown',        cls: 'badge-muted' },
+      <div class="modal-actions">
+        <button type="button" class="modal-btn dismiss" onclick="closeModal('surrenderModal')">Go back</button>
+        <button type="submit" class="modal-btn recover" id="slSave"><i class="fa-solid fa-floppy-disk"></i> Save hand-in</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="toast-stack" id="toastStack"></div>
+<script src="<?= spotit_asset('js/spotit.js') ?>"></script>
+<script>
+const SL_STATUS = {
+  recovered:          ['Waiting for owner', 'ok'],
+  pending_claim:      ['Claim in progress', 'warn'],
+  claimed:            ['Claimed', 'muted'],
+  unclaimed_archived: ['Archived', 'muted'],
 };
+const SL_ROLE = { student: 'Student', staff: 'Staff', faculty: 'Faculty' };
+const slEsc = (s) => { const d = document.createElement('div'); d.textContent = s ?? ''; return d.innerHTML; };
+let slRows = [];
 
 async function loadSurrenderLog() {
-  const body = document.getElementById('surrenderBody');
-  const res = await spotitFetch('../auth/get_surrender_logs.php');
-  if (!res || !res.success) {
-    body.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:2rem;color:var(--alert);font-size:.8rem;">Failed to load surrender records.</td></tr>';
-    return;
-  }
-  if (!res.items.length) {
-    body.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:2rem;color:var(--text-dim);font-size:.8rem;">No items have been surrendered yet.</td></tr>';
-    return;
-  }
-  body.innerHTML = res.items.map(it => {
-    const st = STATUS_LABELS[it.status] || STATUS_LABELS.unknown;
-    const when = new Date(it.surrendered_at.replace(' ', 'T')).toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' });
-    return `
-      <tr>
-        <td>${when}</td>
-        <td>${escapeHtml(it.item_description)}</td>
-        <td>${escapeHtml(it.surrendered_by)}</td>
-        <td>${escapeHtml(it.found_location || '—')}</td>
-        <td>${escapeHtml(it.condition)}</td>
-        <td>${escapeHtml(it.processed_by)}</td>
-        <td><span class="badge ${st.cls}"><span class="bdot"></span>${st.text}</span></td>
-        <td></td>
-      </tr>`;
-  }).join('');
-}
-
-function escapeHtml(s) {
-  const d = document.createElement('div');
-  d.textContent = s ?? '';
-  return d.innerHTML;
-}
-
-async function recordSurrender() {
-  const itemDesc   = document.getElementById('sItemDesc').value.trim();
-  const location    = document.getElementById('sLocation').value.trim();
-  const condition   = document.getElementById('sCondition').value;
-  const surrenderedBy = document.getElementById('sSurrenderedBy').value.trim();
-
-  if (!itemDesc || !location) {
-    showToast('error', 'Item description and found location are required.');
-    return;
-  }
-
-  const btn = document.querySelector('#surrenderModal .modal-btn.recover');
-  btn.disabled = true;
-
-  const res = await spotitFetch('../auth/record_surrender.php', {
-    method: 'POST',
-    body: new URLSearchParams({
-      item_description: itemDesc,
-      found_location: location,
-      condition: condition,
-      surrendered_by: surrenderedBy,
-    }),
+  const res = await spotitFetch('../auth/get_surrender_logs.php?limit=200');
+  const body = document.getElementById('slBody');
+  if (!res || !res.success) { body.innerHTML = '<tr><td colspan="7" class="sl-empty is-error">Could not load the surrender log.</td></tr>'; return; }
+  slRows = res.items.map(it => {
+    const at = spotitParseTs(it.surrendered_at);
+    const [stTxt, stTone] = SL_STATUS[it.status] || ['—', 'muted'];
+    const who = it.surrendered_by && it.surrendered_by !== 'Anonymous' ? it.surrendered_by : '';
+    const html = `<tr>
+      <td class="sl-when"><b>${at.toLocaleDateString('en-PH', { month: 'short', day: 'numeric', year: 'numeric' })}</b><small>${at.toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit' })}</small></td>
+      <td class="sl-item"><b>${slEsc(it.item_name || it.item_description)}</b>${it.item_name && it.item_name !== it.item_description ? `<small>${slEsc(it.item_description)}</small>` : ''}</td>
+      <td class="sl-who">${who ? `<b>${slEsc(who)}</b>` : '<span class="muted">Not given</span>'}<small>${slEsc(SL_ROLE[it.source] || '')}${it.surrenderer_id ? ' · <code>' + slEsc(it.surrenderer_id) + '</code>' : ''}</small></td>
+      <td>${it.room_id ? `<code class="sl-room">${slEsc(it.room_id)}</code> ` : ''}${slEsc(it.found_location || '—')}</td>
+      <td>${slEsc(it.condition)}</td>
+      <td>${slEsc(it.processed_by)}</td>
+      <td><span class="sl-pill tone-${stTone}"><span class="dot"></span>${stTxt}</span></td>
+    </tr>`;
+    const text = [it.item_name, it.item_description, who, it.surrenderer_id, it.room_id, it.found_location, it.processed_by, stTxt].join(' ').toLowerCase();
+    return { html, text };
   });
+  slFilter();
+}
 
+function slFilter() {
+  const q = document.getElementById('slSearch').value.trim().toLowerCase();
+  const shown = slRows.filter(r => !q || r.text.includes(q));
+  const body = document.getElementById('slBody');
+  body.innerHTML = shown.length ? shown.map(r => r.html).join('')
+    : `<tr><td colspan="7" class="sl-empty">${slRows.length ? 'Nothing matches your search.' : 'No hand-ins recorded yet.'}</td></tr>`;
+  document.getElementById('slCount').textContent = slRows.length ? `${shown.length} of ${slRows.length}` : '';
+}
+
+function openSurrender() {
+  openModal('surrenderModal');
+  setTimeout(() => document.querySelector('#surrenderForm [name=item_name]').focus(), 60);
+}
+
+async function submitSurrender(ev) {
+  ev.preventDefault();
+  const f = ev.target;
+  for (const n of ['item_name', 'item_description', 'found_location']) {
+    if (!f[n].value.trim()) { showToast('error', 'Fill in the item, its description and the exact spot.'); f[n].focus(); return; }
+  }
+  const sid = f.surrenderer_id.value.replace(/\D/g, '');
+  if (sid && sid.length !== 9) { showToast('error', 'A student number has 9 digits.'); f.surrenderer_id.focus(); return; }
+  const btn = document.getElementById('slSave'); btn.disabled = true;
+  const fd = new FormData(f);
+  fd.append('csrf_token', window.SPOTIT_CSRF || '');
+  const r = await spotitFetch('../auth/record_surrender.php', { method: 'POST', body: fd });
   btn.disabled = false;
-
-  if (res && res.success) {
-    showToast('success', res.message || 'Surrender recorded.');
-    closeModal('surrenderModal');
-    ['sItemDesc', 'sLocation', 'sSurrenderedBy'].forEach(id => document.getElementById(id).value = '');
-    document.getElementById('sCondition').value = 'Good';
-    loadSurrenderLog();
+  if (r && r.success) {
+    showToast('success', 'Saved. The item is now in Lost & Found.');
+    f.reset(); closeModal('surrenderModal'); loadSurrenderLog();
   } else {
-    // No fake success: the modal stays open and the real error is shown.
-    showToast('error', (res && res.message) || 'Failed to record surrender. Please try again.');
+    // Nothing is saved on failure; the form stays open with what was typed.
+    showToast('error', (r && r.message) || 'Not saved. Try again.');
   }
 }
 
-document.addEventListener('DOMContentLoaded', loadSurrenderLog);
+document.addEventListener('DOMContentLoaded', () => {
+  loadSurrenderLog();
+  if (new URLSearchParams(location.search).get('new') === '1') openSurrender();
+});
 </script>
 </body>
 </html>

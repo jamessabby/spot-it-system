@@ -1,0 +1,82 @@
+[
+    {
+        "label": "keyboard_1",
+        "tier": "tier1",
+        "x": 655,
+        "y": 442,
+        "w": 149,
+        "h": 94,
+        "frame_w": 960,
+        "frame_h": 540
+    },
+    {
+        "label": "keyboard_2",
+        "tier": "tier1",
+        "x": 813,
+        "y": 271,
+        "w": 84,
+        "h": 54,
+        "frame_w": 960,
+        "frame_h": 540
+    },
+    {
+        "label": "keyboard_3",
+        "tier": "tier1",
+        "x": 620,
+        "y": 194,
+        "w": 77,
+        "h": 34,
+        "frame_w": 960,
+        "frame_h": 540
+    },
+    {
+        "label": "keyboard_4",
+        "tier": "tier1",
+        "x": 480,
+        "y": 149,
+        "w": 66,
+        "h": 29,
+        "frame_w": 960,
+        "frame_h": 540
+    },
+    {
+        "label": "mouse_1",
+        "tier": "tier1",
+        "x": 822,
+        "y": 495,
+        "w": 43,
+        "h": 36,
+        "frame_w": 960,
+        "frame_h": 540
+    },
+    {
+        "label": "mouse_2",
+        "tier": "tier1",
+        "x": 901,
+        "y": 309,
+        "w": 25,
+        "h": 23,
+        "frame_w": 960,
+        "frame_h": 540
+    },
+    {
+        "label": "mouse_3",
+        "tier": "tier1",
+        "x": 700,
+        "y": 218,
+        "w": 26,
+        "h": 18,
+        "frame_w": 960,
+        "frame_h": 540
+    },
+    {
+        "label": "mouse_4",
+        "tier": "tier1",
+        "x": 548,
+        "y": 164,
+        "w": 17,
+        "h": 18,
+        "frame_w": 960,
+        "frame_h": 540
+    }
+]

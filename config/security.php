@@ -7,21 +7,10 @@
  * session. Both pages/ and auth/ get these with no extra include.
  *
  * WHY THIS EXISTS
- * An audit on 2026-08-22 found that login and signup shipped a CSRF field and a
- * CAPTCHA widget that were both pure theatre:
- *
- *   - The CSRF token was generated fresh on every page render with
- *     bin2hex(random_bytes(16)), never stored anywhere, and validated by no
- *     handler. Two emitters, zero verifiers.
- *   - The CAPTCHA was a setTimeout. pages/login.php's own comment said
- *     "CAPTCHA simulation". It drew a Google reCAPTCHA badge it had no
- *     relationship with, and posted no token, so anything hitting
- *     login_handler.php directly never saw it at all.
- *
- * Meanwhile pages/privacy-policy.php told users "Rate limiting (CAPTCHA +
- * progressive lockouts) protects against brute-force login attempts", and
- * CLAUDE.md §2 lists CAPTCHA as required. Both are now true rather than
- * aspirational.
+ * Login and sign-up check a CSRF token and a CAPTCHA on the server, not only on
+ * the form: the token is stored in the session and compared with hash_equals(),
+ * and the CAPTCHA answer lives only in the session. The privacy policy and
+ * CLAUDE.md §2 both promise this.
  *
  * WHY AN ARITHMETIC CAPTCHA AND NOT reCAPTCHA OR AN IMAGE
  *   - reCAPTCHA needs a Google account, a site key, and a live callout to
@@ -76,7 +65,7 @@ if (!function_exists('spotit_csrf_token')) {
      * review, room/ROI config, settings, forum posts, ...). They are reached
      * only through fetch() from pages this app renders, which all load
      * spotit.js and therefore send the token as the X-CSRF-Token header
-     * (set from the <meta name="spotit-csrf"> tag _sidebar.php/_guard.php
+     * (set from the <meta name="spotit-csrf"> tag partials/sidebar.php / partials/guard.php
      * emit) — a cross-site form or script on another origin cannot read
      * that meta tag or set that header, so it cannot pass this check even
      * while riding the victim's session cookie.
@@ -227,5 +216,40 @@ if (!function_exists('spotit_turnstile_verify')) {
         }
 
         return ['ok' => true, 'error' => ''];
+    }
+}
+
+// ── Password rules ──────────────────────────────────────────────
+// ONE definition used by signup_handler.php and reset_password.php, and
+// mirrored by the live checklist in assets/js/password-rules.js. Before this,
+// signup checked only length while reset checked four rules, so the same
+// account could be created with a password it could never be reset to.
+if (!function_exists('spotit_password_problem')) {
+    /** Returns null if the password meets every rule, else the first failure. */
+    function spotit_password_problem(string $pw): ?string
+    {
+        if (strlen($pw) < 8)                    return 'Password must be at least 8 characters.';
+        if (!preg_match('/[A-Z]/', $pw))         return 'Password must contain an uppercase letter.';
+        if (!preg_match('/[a-z]/', $pw))         return 'Password must contain a lowercase letter.';
+        if (!preg_match('/\d/', $pw))            return 'Password must contain a number.';
+        if (!preg_match('/[^A-Za-z0-9]/', $pw))  return 'Password must contain a special character.';
+        return null;
+    }
+}
+
+// ── University ID ───────────────────────────────────────────────
+// DLSU-D student numbers are 9 digits with no dash, e.g. 202330005. Spaces and
+// dashes typed out of habit (2023-30005) are stripped, so an older dashed ID
+// and the plain one are the same value.
+if (!function_exists('spotit_normalize_student_id')) {
+    function spotit_normalize_student_id(string $raw): string
+    {
+        return preg_replace('/[\s\-]/', '', trim($raw));
+    }
+    /** Null if valid, else a message for the user. */
+    function spotit_student_id_problem(string $normalized): ?string
+    {
+        return preg_match('/^\d{9}$/', $normalized) ? null
+            : 'University ID must be exactly 9 digits, e.g. 202330005.';
     }
 }

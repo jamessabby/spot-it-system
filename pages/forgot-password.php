@@ -17,93 +17,38 @@ if (!empty($_SESSION['user_id'])) { header('Location: dashboard-admin.php'); exi
 <html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/>
-  <title>Forgot Password — S.P.O.T.-IT</title>
+  <title>Forgot Password | S.P.O.T.-IT</title>
   <link rel="preconnect" href="https://fonts.googleapis.com"/>
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Atkinson+Hyperlegible+Next:ital,wght@0,300..800;1,400&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet"/>
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet"/>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.6.0/css/all.min.css"/>
-  <link rel="stylesheet" href="../assets/css/login.css"/>
-  <link rel="stylesheet" href="../assets/css/forgot-password.css"/>
-  <link rel="stylesheet" href="../assets/css/skeleton.css"/>
-  <script>(function(){document.documentElement.setAttribute('data-theme',localStorage.getItem('spotit_theme')||'light')})();</script>
+  <link rel="stylesheet" href="<?= spotit_asset('css/layout/public-nav.css') ?>"/>
+  <link rel="stylesheet" href="<?= spotit_asset('css/pages/login.css') ?>"/>
+  <link rel="stylesheet" href="<?= spotit_asset('css/pages/forgot-password.css') ?>"/>
+  <link rel="stylesheet" href="<?= spotit_asset('css/components/skeleton.css') ?>"/>
+  
+  <link rel="stylesheet" href="<?= spotit_asset('css/layout/auth-shell.css') ?>"/>
+<link rel="icon" href="../assets/images/brand/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="../assets/images/brand/apple-touch-icon.png">
 </head>
 <body data-skeleton="form">
-<script src="../assets/js/skeleton.js"></script>
+<?php $pub_nav_active = 'login'; include __DIR__ . '/partials/public-nav.php'; ?>
+<script src="<?= spotit_asset('js/skeleton.js') ?>"></script>
 <div class="page-wrap">
 
-  <!-- Left panel -->
-  <aside class="left-panel">
-    <div>
-      <a href="index.php" class="brand-link">
-        <div class="brand-icon">S</div>
-        <span class="brand-name">S.P.O.T<span>.-IT</span></span>
-      </a>
-      <div class="panel-body">
-        <div class="panel-eyebrow">Account Recovery</div>
-        <h2 class="panel-headline">Reset your<br/>password<br/>securely.</h2>
-        <p class="panel-sub">
-          We'll send a one-time verification code to your
-          <strong style="color:rgba(255,255,255,.9);">@dlsud.edu.ph</strong>
-          email address. Use it to verify your identity and set a new password.
-        </p>
-
-        <!-- Security steps visual -->
-        <div class="recovery-steps">
-          <div class="rs-item" id="rs1">
-            <div class="rs-num">1</div>
-            <div class="rs-text">
-              <div class="rs-label">Enter Email</div>
-              <div class="rs-desc">Your @dlsud.edu.ph address</div>
-            </div>
-          </div>
-          <div class="rs-line"></div>
-          <div class="rs-item" id="rs2">
-            <div class="rs-num">2</div>
-            <div class="rs-text">
-              <div class="rs-label">Verify OTP</div>
-              <div class="rs-desc">6-digit code sent to your email</div>
-            </div>
-          </div>
-          <div class="rs-line"></div>
-          <div class="rs-item" id="rs3">
-            <div class="rs-num">3</div>
-            <div class="rs-text">
-              <div class="rs-label">New Password</div>
-              <div class="rs-desc">Set your new secure password</div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Microsoft hint -->
-        <div style="margin-top:2rem;padding:14px;background:rgba(0,120,212,.12);border:1px solid rgba(0,120,212,.2);border-radius:10px;">
-          <div style="display:flex;align-items:center;gap:8px;margin-bottom:.4rem;">
-            <div class="ms-logo" style="width:16px;height:16px;">
-              <span style="background:#f25022;"></span><span style="background:#7fba00;"></span>
-              <span style="background:#00a4ef;"></span><span style="background:#ffb900;"></span>
-            </div>
-            <span style="font-family:var(--font-display);font-size:.72rem;font-weight:700;color:rgba(255,255,255,.8);">Signed in with Microsoft?</span>
-          </div>
-          <p style="font-size:.72rem;color:rgba(255,255,255,.55);line-height:1.6;margin:0;">
-            If you signed in using your DLSU-D Microsoft account, your password is managed by Microsoft. Reset it at <span style="color:rgba(100,180,255,.8);">account.microsoft.com</span> instead.
-          </p>
-        </div>
-      </div>
-    </div>
-    <div class="panel-footer">
-      &copy; 2026 S.P.O.T.-IT — BS Computer Engineering Thesis<br/>
-      De La Salle University – Dasmariñas
-    </div>
+  <?php /* Left panel */ ?>
+  <aside class="left-panel auth-photo" aria-hidden="true">
+    <?php /* Photo: assets/images/backgrounds/auth-lab.jpg (MLH laboratory). Shown at low opacity over the brand green; if the file is missing the green alone shows. */ ?>
   </aside>
 
-  <!-- Right panel -->
+  <?php /* Right panel */ ?>
   <main class="right-panel">
-    <button class="theme-btn" onclick="toggleTheme()"><i class="fa-solid fa-circle-half-stroke"></i></button>
 
     <div class="form-container">
 
-      <!-- ── STEP 1: Email ── -->
-      <!-- CSRF token for the three reset endpoints. Session-backed. -->
+      <?php /* ── STEP 1: Email ── */ ?>
+      <?php /* CSRF token for the three reset endpoints. Session-backed. */ ?>
       <input type="hidden" id="fpCsrf" value="<?= htmlspecialchars(spotit_csrf_token(), ENT_QUOTES, 'UTF-8') ?>"/>
 
       <div id="step1">
@@ -142,7 +87,7 @@ if (!empty($_SESSION['user_id'])) { header('Location: dashboard-admin.php'); exi
         </div>
       </div>
 
-      <!-- ── STEP 2: OTP ── -->
+      <?php /* ── STEP 2: OTP ── */ ?>
       <div id="step2" style="display:none;">
         <div class="form-header">
           <div class="form-eyebrow"><span class="dot"></span> Verification</div>
@@ -151,7 +96,7 @@ if (!empty($_SESSION['user_id'])) { header('Location: dashboard-admin.php'); exi
         </div>
         <div class="form-card">
 
-          <!-- OTP boxes -->
+          <?php /* OTP boxes */ ?>
           <div class="otp-wrap">
             <?php for($i=1;$i<=6;$i++): ?>
             <input type="text" class="otp-box" id="otp<?= $i ?>" maxlength="1"
@@ -162,7 +107,7 @@ if (!empty($_SESSION['user_id'])) { header('Location: dashboard-admin.php'); exi
             <?php endfor; ?>
           </div>
 
-          <!-- Resend -->
+          <?php /* Resend */ ?>
           <div style="text-align:center;margin-bottom:1rem;">
             <span style="font-size:.78rem;color:var(--text-muted);">Didn't receive it? </span>
             <button id="resendBtn" onclick="resendOTP()" style="background:none;border:none;color:var(--green-main);font-size:.78rem;font-weight:600;cursor:pointer;" disabled>
@@ -170,7 +115,7 @@ if (!empty($_SESSION['user_id'])) { header('Location: dashboard-admin.php'); exi
             </button>
           </div>
 
-          <!-- Expiry bar -->
+          <?php /* Expiry bar */ ?>
           <div style="margin-bottom:1rem;">
             <div style="display:flex;justify-content:space-between;font-size:.68rem;color:var(--text-dim);margin-bottom:4px;">
               <span>Code expires in</span><span id="otpExpiry" style="font-family:var(--font-mono);font-weight:600;color:var(--warn);">10:00</span>
@@ -191,7 +136,7 @@ if (!empty($_SESSION['user_id'])) { header('Location: dashboard-admin.php'); exi
         </div>
       </div>
 
-      <!-- ── STEP 3: New Password ── -->
+      <?php /* ── STEP 3: New Password ── */ ?>
       <div id="step3" style="display:none;">
         <div class="form-header">
           <div class="form-eyebrow"><span class="dot"></span> New Password</div>
@@ -232,10 +177,11 @@ if (!empty($_SESSION['user_id'])) { header('Location: dashboard-admin.php'); exi
             </div>
           </div>
 
-          <!-- Password requirements checklist -->
+          <?php /* Password requirements checklist */ ?>
           <div class="pw-checklist">
             <div class="pw-check-item" id="req-length"><i class="fa-solid fa-circle-xmark"></i> At least 8 characters</div>
             <div class="pw-check-item" id="req-upper"><i class="fa-solid fa-circle-xmark"></i> One uppercase letter</div>
+            <div class="pw-check-item" id="req-lower"><i class="fa-solid fa-circle-xmark"></i> One lowercase letter</div>
             <div class="pw-check-item" id="req-number"><i class="fa-solid fa-circle-xmark"></i> One number</div>
             <div class="pw-check-item" id="req-special"><i class="fa-solid fa-circle-xmark"></i> One special character</div>
           </div>
@@ -247,7 +193,7 @@ if (!empty($_SESSION['user_id'])) { header('Location: dashboard-admin.php'); exi
         </div>
       </div>
 
-      <!-- ── STEP 4: Success ── -->
+      <?php /* ── STEP 4: Success ── */ ?>
       <div id="step4" style="display:none;text-align:center;">
         <div style="width:72px;height:72px;border-radius:50%;background:var(--ok-bg);border:3px solid var(--ok);display:flex;align-items:center;justify-content:center;margin:0 auto 1.2rem;animation:spotit-popIn .4s ease;">
           <i class="fa-solid fa-check" style="font-size:1.8rem;color:var(--ok);"></i>
@@ -264,18 +210,11 @@ if (!empty($_SESSION['user_id'])) { header('Location: dashboard-admin.php'); exi
 </div>
 
 <div class="toast-stack" id="toastStack"></div>
-<script src="../assets/js/spotit.js"></script>
+<script src="<?= spotit_asset('js/spotit.js') ?>"></script>
 <script>
 const ALLOWED_DOMAIN = '@dlsud.edu.ph';
 let currentStep = 1, otpExpiryInterval, resendInterval, resendSecs = 60;
 
-/* ── Theme ── */
-function toggleTheme() {
-  const html = document.documentElement;
-  const next = html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
-  html.setAttribute('data-theme', next);
-  localStorage.setItem('spotit_theme', next);
-}
 
 /* ── Step navigation ── */
 function goStep(n) {
@@ -465,6 +404,7 @@ function checkResetStrength(pw) {
   const reqs = {
     'req-length':  pw.length >= 8,
     'req-upper':   /[A-Z]/.test(pw),
+    'req-lower':   /[a-z]/.test(pw),
     'req-number':  /[0-9]/.test(pw),
     'req-special': /[^A-Za-z0-9]/.test(pw),
   };
@@ -477,7 +417,7 @@ function checkResetStrength(pw) {
   });
   const fill  = document.getElementById('resetStrengthFill');
   const label = document.getElementById('resetStrengthLabel');
-  const levels = [['',''],['25%','weak'],['50%','fair'],['75%','good'],['100%','strong']];
+  const levels = [['',''],['20%','weak'],['40%','weak'],['60%','fair'],['80%','good'],['100%','strong']];
   const [w,cls] = levels[score] || ['0',''];
   if (fill)  { fill.style.width = pw.length ? w : '0'; fill.className = 'pw-strength-fill ' + cls; }
   if (label) { label.textContent = pw.length && cls ? cls.charAt(0).toUpperCase()+cls.slice(1) : ''; label.className = 'pw-strength-label ' + cls; }
@@ -487,7 +427,8 @@ function checkResetMatch() {
   const pw  = document.getElementById('newPw').value;
   const cpw = document.getElementById('confirmPw').value;
   const err = document.getElementById('pwMatchError');
-  const allReqsMet = pw.length >= 8;
+  // All five rules, as auth/reset_password.php enforces (was length only).
+  const allReqsMet = pw.length >= 8 && /[A-Z]/.test(pw) && /[a-z]/.test(pw) && /\d/.test(pw) && /[^A-Za-z0-9]/.test(pw);
   const match = pw === cpw && cpw.length > 0;
   err.classList.toggle('show', cpw.length > 0 && !match);
   document.getElementById('fpBtn3').disabled = !(allReqsMet && match);
@@ -505,9 +446,8 @@ async function resetPassword() {
   btn.classList.add('loading'); btn.disabled = true;
 
   try {
-    /* The password is finally READ and SENT. Until 2026-08-22 this function
-       touched neither field - it advanced straight to the success screen and
-       left the account password exactly as it was. */
+    /* Read the new password and send it; the success screen only shows once
+       the server has actually changed it. */
     const data = await fpPost('../auth/reset_password.php', {
       email: fpEmail,
       reset_token: resetToken,

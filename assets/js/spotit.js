@@ -8,18 +8,44 @@
  */
 
 /* ══════════════════════════════════════
-   THEME
+   TIMEZONE: Philippines (Asia/Manila, GMT+8) everywhere
+   The server stores and sends "YYYY-MM-DD HH:MM:SS" in Philippine time with
+   no zone mark. Read without one, a browser treats it as ITS OWN local time,
+   so on a PC set to another zone every duration and date would shift.
+   spotitParseTs() reads it as +08:00; the shim below makes every
+   toLocale*String() call without an explicit timeZone display Manila time.
 ══════════════════════════════════════ */
-function toggleTheme() {
-  const html = document.documentElement;
-  const next = html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
-  html.setAttribute('data-theme', next);
-  localStorage.setItem('spotit_theme', next);
+const SPOTIT_TZ = 'Asia/Manila';
+function spotitParseTs(s) {
+  if (s instanceof Date) return s;
+  const str = String(s || '').trim();
+  if (!str) return new Date(NaN);
+  // Already carries a zone (ISO "Z" or "+hh:mm"): trust it.
+  if (/[zZ]$|[+-]\d\d:?\d\d$/.test(str)) return new Date(str);
+  return new Date(str.replace(' ', 'T') + '+08:00');
+}
+/** "YYYY-MM-DD" of a moment, in Philippine time. */
+function spotitDayKey(d) {
+  return new Date(d).toLocaleDateString('en-CA', { timeZone: SPOTIT_TZ });
 }
 (function () {
-  const t = localStorage.getItem('spotit_theme') || 'light';
-  document.documentElement.setAttribute('data-theme', t);
+  ['toLocaleString', 'toLocaleDateString', 'toLocaleTimeString'].forEach(fn => {
+    const orig = Date.prototype[fn];
+    if (orig.__spotitTz) return;
+    const wrapped = function (locales, opts) {
+      return orig.call(this, locales, Object.assign({ timeZone: SPOTIT_TZ }, opts || {}));
+    };
+    wrapped.__spotitTz = true;
+    Date.prototype[fn] = wrapped;
+  });
 })();
+
+/* ══════════════════════════════════════
+   THEME
+══════════════════════════════════════ */
+// The site has one theme (light). A choice saved by an older version is cleared.
+document.documentElement.setAttribute('data-theme', 'light');
+try { localStorage.removeItem('spotit_theme'); } catch (e) { /* storage blocked */ }
 
 
 /* ══════════════════════════════════════
@@ -53,6 +79,67 @@ function showToast(type, msg, duration = 4500) {
 
 
 /* ══════════════════════════════════════
+   CONFIRM DIALOG
+   Styled, in-page replacement for the browser's confirm():
+     if (!(await spotitConfirm('Stop the detector?\n\nDetails…', { ok: 'Stop', danger: true }))) return;
+   Resolves true (confirmed) / false (cancelled: button, Esc, click outside).
+   Without opts.title, the message's first paragraph becomes the title.
+   Text is inserted as text, never as HTML.
+══════════════════════════════════════ */
+function spotitConfirm(message, opts = {}) {
+  let title = opts.title || '';
+  let body = String(message || '');
+  if (!title) {
+    const parts = body.split(/\n\s*\n/);
+    title = parts.shift().trim();
+    body = parts.join('\n\n').trim();
+  }
+  return new Promise(resolve => {
+    const prevFocus = document.activeElement;
+    const wrap = document.createElement('div');
+    wrap.className = 'sp-confirm';
+    wrap.innerHTML = `
+      <div class="sp-confirm-box" role="alertdialog" aria-modal="true" aria-labelledby="spConfirmTitle">
+        <div class="sp-confirm-icon${opts.danger ? ' is-danger' : ''}"><i class="fa-solid ${opts.danger ? 'fa-triangle-exclamation' : 'fa-circle-question'}"></i></div>
+        <h3 class="sp-confirm-title" id="spConfirmTitle"></h3>
+        <p class="sp-confirm-body"></p>
+        <div class="sp-confirm-actions">
+          <button type="button" class="sp-confirm-btn is-cancel"></button>
+          <button type="button" class="sp-confirm-btn is-ok${opts.danger ? ' is-danger' : ''}"></button>
+        </div>
+      </div>`;
+    wrap.querySelector('.sp-confirm-title').textContent = title;
+    const p = wrap.querySelector('.sp-confirm-body');
+    if (body) p.textContent = body; else p.remove();
+    const okBtn = wrap.querySelector('.is-ok');
+    const cancelBtn = wrap.querySelector('.is-cancel');
+    okBtn.textContent = opts.ok || 'Confirm';
+    cancelBtn.textContent = opts.cancel || 'Cancel';
+
+    const close = (result) => {
+      document.removeEventListener('keydown', onKey, true);
+      wrap.classList.remove('is-open');
+      setTimeout(() => wrap.remove(), 160);
+      if (prevFocus && prevFocus.focus) { try { prevFocus.focus(); } catch (_) {} }
+      resolve(result);
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); close(false); }
+      else if (e.key === 'Enter') { e.preventDefault(); close(document.activeElement !== cancelBtn); }
+    };
+    okBtn.onclick = () => close(true);
+    cancelBtn.onclick = () => close(false);
+    wrap.addEventListener('mousedown', (e) => { if (e.target === wrap) close(false); });
+    document.addEventListener('keydown', onKey, true);
+    document.body.appendChild(wrap);
+    requestAnimationFrame(() => wrap.classList.add('is-open'));
+    // Destructive actions focus Cancel, so Enter alone never deletes anything.
+    (opts.danger ? cancelBtn : okBtn).focus();
+  });
+}
+
+
+/* ══════════════════════════════════════
    LIVE CLOCK
 ══════════════════════════════════════ */
 function startLiveClock(elementId = 'liveClock') {
@@ -72,7 +159,7 @@ function startLiveClock(elementId = 'liveClock') {
 const _countupIntervals = {};
 
 function startCountup(elementId, startISOString) {
-  const startMs = new Date(startISOString.replace(' ', 'T')).getTime();
+  const startMs = spotitParseTs(startISOString).getTime();
   if (isNaN(startMs)) return;
   function update() {
     const el = document.getElementById(elementId);
@@ -214,13 +301,13 @@ function spotitConnectivityLabel(health) {
    TIME AGO HELPER
 ══════════════════════════════════════ */
 function spotitTimeAgo(dateStr) {
-  const diff = Math.floor((Date.now() - new Date(dateStr.replace(' ', 'T'))) / 1000);
+  const diff = Math.floor((Date.now() - spotitParseTs(dateStr)) / 1000);
   if (diff < 5)    return 'just now';
   if (diff < 60)   return diff + 's ago';
   if (diff < 3600) return Math.floor(diff / 60) + 'm ago';
   if (diff < 86400)return Math.floor(diff / 3600) + 'h ago';
   if (diff < 604800)return Math.floor(diff / 86400) + 'd ago';
-  return new Date(dateStr.replace(' ', 'T')).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' });
+  return spotitParseTs(dateStr).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' });
 }
 
 
@@ -243,8 +330,24 @@ const NOTIF_META = {
   claim_approved:     { icon: 'fa-star',                   color: 'ok',    label: 'Claim Approved',      url: 'claiming-station.php'  },
   claim_rejected:     { icon: 'fa-circle-xmark',           color: 'alert', label: 'Claim Rejected',      url: 'lost-thread.php'       },
   claim_completed:    { icon: 'fa-circle-check',           color: 'ok',    label: 'Claim Completed',     url: 'claiming-station.php'  },
+  // Student-to-student handoffs (migration 12)
+  handoff_request:    { icon: 'fa-inbox',                  color: 'info',  label: 'Handoff Request',     url: 'my-claims.php'         },
+  handoff_accepted:   { icon: 'fa-handshake',              color: 'ok',    label: 'Request Accepted',    url: 'my-claims.php'         },
+  handoff_declined:   { icon: 'fa-circle-xmark',           color: 'dim',   label: 'Request Declined',    url: 'my-claims.php'         },
+  handoff_cancelled:  { icon: 'fa-ban',                    color: 'dim',   label: 'Handoff Cancelled',   url: 'my-claims.php'         },
+  handoff_confirmed:  { icon: 'fa-hand-holding',           color: 'warn',  label: 'Confirm Handover',    url: 'my-claims.php'         },
+  handoff_completed:  { icon: 'fa-circle-check',           color: 'ok',    label: 'Handoff Complete',    url: 'my-claims.php'         },
   // Announcements
   new_announcement:   { icon: 'fa-bullhorn',               color: 'green', label: 'New Announcement',    url: 'announcements.php'     },
+  // Posts — Lost & Found and Social Feed
+  listing_review:     { icon: 'fa-list-check',             color: 'warn',  label: 'Post to Review',      url: 'lost-thread.php?tab=review' },
+  post_approved:      { icon: 'fa-circle-check',           color: 'ok',    label: 'Post Approved',       url: 'lost-thread.php?tab=listings' },
+  post_rejected:      { icon: 'fa-circle-xmark',           color: 'alert', label: 'Post Rejected',       url: 'my-posts.php'          },
+  post_archived:      { icon: 'fa-folder-closed',          color: 'dim',   label: 'Post Archived',       url: 'my-posts.php'          },
+  post_removed:       { icon: 'fa-ban',                    color: 'alert', label: 'Post Deleted',        url: 'my-posts.php'          },
+  post_comment:       { icon: 'fa-comment',                color: 'info',  label: 'New Comment',         url: 'my-posts.php'          },
+  post_upvotes:       { icon: 'fa-arrow-up',               color: 'ok',    label: 'Upvotes',             url: 'my-posts.php'          },
+  post_reported:      { icon: 'fa-flag',                   color: 'alert', label: 'Post Reported',       url: 'forum.php?tab=reported' },
 };
 
 function _notifMeta(type) {
@@ -420,6 +523,8 @@ async function handleNotifClick(id, url, el) {
   // Mark as read immediately
   el.classList.remove('notif-unread');
   el.querySelector('.notif-unread-dot')?.remove();
+  el.classList.remove('is-unread');
+  el.querySelector('.tb-bell-dot')?.remove();
   await spotitFetch('../auth/mark_notifications_read.php', {
     method: 'POST',
     body: new URLSearchParams({ notification_id: id }),
@@ -488,3 +593,139 @@ function spotitCloseImage() {
   document.removeEventListener('keydown', _spotitLightboxKey);
 }
 function _spotitLightboxKey(e) { if (e.key === 'Escape') spotitCloseImage(); }
+
+
+/* ══════════════════════════════════════
+   NAV FLYOUTS + ACCOUNT MENU
+   - Sidebar groups open on hover / focus (CSS). Click/tap toggles .open so
+     touch screens and the mobile drawer work too; Escape closes.
+   - The account menu is rendered once in partials/sidebar.php as a
+     <template> and mounted into each page's .topbar-right, so the 23
+     hand-written topbars did not each need editing.
+══════════════════════════════════════ */
+(function () {
+  function closeAll(except) {
+    document.querySelectorAll('.sb-group.open, .tb-account.open, .tb-bell.open').forEach(el => {
+      if (el !== except) {
+        el.classList.remove('open');
+        el.querySelector('[aria-expanded]')?.setAttribute('aria-expanded', 'false');
+      }
+    });
+  }
+
+  function mountAccountMenu() {
+    const tpl = document.getElementById('sbAccountMenu');
+    const right = document.querySelector('.topbar .topbar-right');
+    if (!tpl || !right || right.querySelector('.tb-account')) return;
+    const node = tpl.content.firstElementChild.cloneNode(true);
+    // One bell everywhere: the older per-page slide-panel bells are
+    // hidden so every page shows the same preview dropdown.
+    right.querySelectorAll('.notif-bell-wrap').forEach(w => { w.style.display = 'none'; });
+    right.appendChild(node);
+  }
+
+  document.addEventListener('DOMContentLoaded', mountAccountMenu);
+  if (document.readyState !== 'loading') mountAccountMenu();
+
+  document.addEventListener('click', function (e) {
+    const groupBtn = e.target.closest('.sb-group-btn');
+    if (groupBtn) {
+      const g = groupBtn.parentElement;
+      const willOpen = !g.classList.contains('open');
+      closeAll(g);
+      g.classList.toggle('open', willOpen);
+      groupBtn.setAttribute('aria-expanded', String(willOpen));
+      return;
+    }
+    const bellBtn = e.target.closest('.tb-bell-btn');
+    if (bellBtn) {
+      const bell = bellBtn.parentElement;
+      const willOpen = !bell.classList.contains('open');
+      closeAll(bell);
+      bell.classList.toggle('open', willOpen);
+      bellBtn.setAttribute('aria-expanded', String(willOpen));
+      if (willOpen) spotitLoadBellPreview();
+      return;
+    }
+    const accBtn = e.target.closest('.tb-account-btn');
+    if (accBtn) {
+      const acc = accBtn.parentElement;
+      const willOpen = !acc.classList.contains('open');
+      closeAll(acc);
+      acc.classList.toggle('open', willOpen);
+      accBtn.setAttribute('aria-expanded', String(willOpen));
+      return;
+    }
+    if (!e.target.closest('.sb-flyout, .tb-account-menu, .tb-bell-menu')) closeAll(null);
+  });
+
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') closeAll(null);
+  });
+
+  const canHover = window.matchMedia('(hover: hover) and (min-width: 801px)');
+  document.addEventListener('mouseover', function (e) {
+    if (!canHover.matches) return;
+    const g = e.target.closest('.sb-group');
+    if (!g) return;
+    document.querySelectorAll('.sb-group.open').forEach(o => {
+      if (o !== g) { o.classList.remove('open'); o.querySelector('[aria-expanded]')?.setAttribute('aria-expanded', 'false'); }
+    });
+    const a = document.activeElement;
+    if (a && a.closest && a.closest('.sb-group') && a.closest('.sb-group') !== g) a.blur();
+  });
+})();
+
+/* ══════════════════════════════════════
+   BELL PREVIEW
+   The six latest notifications in a dropdown under the bell; clicking one
+   marks it read and opens it, "View all" goes to notifications.php.
+══════════════════════════════════════ */
+async function spotitLoadBellPreview() {
+  const list = document.getElementById('tbBellList');
+  if (!list) return;
+  const data = await spotitFetch('../auth/get_notifications.php?limit=6');
+  if (!data || !Array.isArray(data.notifications)) {
+    list.innerHTML = '<div class="tb-bell-empty">Could not load notifications.</div>';
+    return;
+  }
+  if (!data.notifications.length) {
+    list.innerHTML = '<div class="tb-bell-empty"><i class="fa-regular fa-bell-slash"></i>You are all caught up.</div>';
+    return;
+  }
+  list.innerHTML = data.notifications.map((n) => {
+    const meta = _notifMeta(n.type);
+    const unread = !parseInt(n.is_read);
+    const link = n.link || n.action_url || meta.url;
+    return `<div class="tb-bell-row${unread ? ' is-unread' : ''}" role="button" tabindex="0" data-url="${_esc(link)}"
+                 onclick="handleNotifClick(${parseInt(n.notification_id)}, this.dataset.url, this)">
+      <span class="tb-bell-ico is-${_esc(meta.color)}"><i class="fa-solid ${_esc(meta.icon)}"></i></span>
+      <span class="tb-bell-txt"><strong>${_esc(n.title)}</strong><span>${_esc(n.body)}</span>
+        <em>${_esc(spotitTimeAgo(n.created_at))}</em></span>
+      ${unread ? '<span class="tb-bell-dot"></span>' : ''}
+    </div>`;
+  }).join('');
+}
+
+async function spotitBellMarkAll() {
+  await markAllNotifsRead();
+  spotitLoadBellPreview();
+}
+
+
+/* ══════════════════════════════════════
+   ONLINE NOW: check-in
+   Every signed-in page (the sidebar sets SPOTIT_CSRF) tells the server it is
+   open, every 30 s while the tab is visible. The Social Feed lists who checked
+   in during the last 90 s (auth/presence.php). Failures are silent.
+══════════════════════════════════════ */
+(function () {
+  if (!window.SPOTIT_CSRF) return;
+  const ping = () => {
+    if (document.hidden) return;
+    fetch('../auth/presence.php', { method: 'POST', headers: { 'X-CSRF-Token': window.SPOTIT_CSRF, 'X-Requested-With': 'XMLHttpRequest' } }).catch(() => {});
+  };
+  ping();
+  setInterval(ping, 30000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) ping(); });
+})();

@@ -44,8 +44,10 @@ $claim = $claimStmt->fetch();
 if (!$claim) {
     ms_json(['success' => false, 'message' => 'Claim not found.']);
 }
-if ($claim['status'] !== 'pending') {
-    ms_json(['success' => false, 'message' => 'Only pending claims can be rejected.']);
+// 'verified' (approved, awaiting handoff) can still be rejected — e.g. the
+// claimant's ID does not match at the window, or they never come.
+if (!in_array($claim['status'], ['pending', 'verified'], true)) {
+    ms_json(['success' => false, 'message' => 'Only pending or approved claims can be rejected.']);
 }
 
 // Fetch linked recovered item

@@ -10,26 +10,27 @@ require_once __DIR__ . '/../config/env.php';
 <html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/>
-  <title>Terms &amp; Conditions — S.P.O.T.-IT</title>
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/>
+  <title>Terms &amp; Conditions | S.P.O.T.-IT</title>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Atkinson+Hyperlegible+Next:ital,wght@0,300..800;1,400&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet"/>
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet"/>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.6.0/css/all.min.css"/>
-  <link rel="stylesheet" href="../assets/css/variables.css"/>
-  <link rel="stylesheet" href="../assets/css/legal.css"/>
-  <link rel="stylesheet" href="../assets/css/skeleton.css"/>
-  <script>(function(){document.documentElement.setAttribute('data-theme',localStorage.getItem('spotit_theme')||'light')})();</script>
+  <link rel="stylesheet" href="<?= spotit_asset('css/variables.css') ?>"/>
+  <link rel="stylesheet" href="<?= spotit_asset('css/pages/legal.css') ?>"/>
+  <link rel="stylesheet" href="<?= spotit_asset('css/components/skeleton.css') ?>"/>
+  
+<link rel="icon" href="../assets/images/brand/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="../assets/images/brand/apple-touch-icon.png">
 </head>
 <body data-skeleton="legal">
-<script src="../assets/js/skeleton.js"></script>
+<script src="<?= spotit_asset('js/skeleton.js') ?>"></script>
 
-<!-- Simple top nav -->
+<?php /* Simple top nav */ ?>
 <nav class="legal-nav">
   <a href="index.php" class="legal-brand">
     <div class="legal-brand-icon">S</div>
     <span>S.P.O.T.-IT</span>
   </a>
   <div style="display:flex;align-items:center;gap:10px;">
-    <button class="legal-theme-btn" onclick="toggleTheme()"><i class="fa-solid fa-circle-half-stroke"></i></button>
     <a href="index.php" class="legal-back"><i class="fa-solid fa-arrow-left"></i> Back to Home</a>
   </div>
 </nav>
@@ -181,7 +182,7 @@ require_once __DIR__ . '/../config/env.php';
   </main>
 </div>
 
-<script src="../assets/js/spotit.js"></script>
+<script src="<?= spotit_asset('js/spotit.js') ?>"></script>
 <script>
 // Highlight active section in sidebar on scroll
 const sections = document.querySelectorAll('main.legal-content section');

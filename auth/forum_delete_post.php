@@ -48,7 +48,9 @@ if ($post['is_locked']) {
 
 try {
     $communityPdo->prepare(
-        "UPDATE forum_posts SET is_removed = 1 WHERE post_id = ? AND user_id = ?"
+        // moderated_by = the author marks a SELF-deletion, so My Posts never shows it
+        // as "deleted by an admin" (cm_user_posts).
+        "UPDATE forum_posts SET is_removed = 1, moderated_by = user_id, moderated_at = NOW() WHERE post_id = ? AND user_id = ?"
     )->execute([$postId, $userId]);
 
     ms_json(['success' => true, 'post_id' => $postId]);

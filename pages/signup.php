@@ -7,338 +7,185 @@
  */
 require_once __DIR__ . '/../config/env.php';
 if (!empty($_SESSION['user_id'])) { header('Location: dashboard-admin.php'); exit(); }
+
+// Microsoft pre-fill (set by auth/microsoft_callback.php for a first-time
+// DLSU-D sign-in). Read-only here; signup_handler.php re-checks it.
+$ms = $_SESSION['ms_prefill'] ?? null;
+if ($ms && ($ms['expires'] ?? 0) < time()) { unset($_SESSION['ms_prefill']); $ms = null; }
+$h  = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
 ?>
 <!DOCTYPE html>
 <html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-  <title>Create Account — S.P.O.T.-IT</title>
+  <title>Create Account | S.P.O.T.-IT</title>
   <link rel="preconnect" href="https://fonts.googleapis.com"/>
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Atkinson+Hyperlegible+Next:ital,wght@0,300..800;1,400&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet"/>
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet"/>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.6.0/css/all.min.css"/>
-  <link rel="stylesheet" href="../assets/css/login.css"/>
-  <link rel="stylesheet" href="../assets/css/signup.css"/>
-  <link rel="stylesheet" href="../assets/css/skeleton.css"/>
+  <link rel="stylesheet" href="<?= spotit_asset('css/layout/public-nav.css') ?>"/>
+  <link rel="stylesheet" href="<?= spotit_asset('css/pages/login.css') ?>"/>
+  <link rel="stylesheet" href="<?= spotit_asset('css/components/skeleton.css') ?>"/>
   <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
-  <script>(function(){document.documentElement.setAttribute('data-theme',localStorage.getItem('spotit_theme')||'light')})();</script>
+  
+  <link rel="stylesheet" href="<?= spotit_asset('css/pages/auth.css') ?>"/>
+<link rel="icon" href="../assets/images/brand/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="../assets/images/brand/apple-touch-icon.png">
 </head>
-<body data-skeleton="form">
-<script src="../assets/js/skeleton.js"></script>
+<body data-skeleton="none">
+<?php $pub_nav_active = 'signup'; include __DIR__ . '/partials/public-nav.php'; ?>
+<script src="<?= spotit_asset('js/skeleton.js') ?>"></script>
 
-<div class="page-wrap">
+<main class="su-stage">
+  <div class="su-stage-bg" aria-hidden="true"></div>
 
-  <!-- LEFT PANEL -->
-  <aside class="left-panel">
-    <div>
-      <a href="index.php" class="brand-link">
-        <div class="brand-icon">S</div>
-        <span class="brand-name">S.P.O.T<span>.-IT</span></span>
-      </a>
-      <div class="panel-body">
-        <div class="panel-eyebrow">Join the Network</div>
-        <h2 class="panel-headline">Monitor.<br/>Detect.<br/>Recover.</h2>
-        <p class="panel-sub">
-          Create your S.P.O.T.-IT account to access real-time alerts when
-          unattended or missing items are detected inside CEAT laboratory rooms.
-        </p>
-        <div class="signup-perks">
-          <div class="perk"><i class="fa-solid fa-bell-ring"></i> Real-time alerts when items go missing</div>
-          <div class="perk"><i class="fa-solid fa-id-card"></i> University ID linked for seamless claim</div>
-          <div class="perk"><i class="fa-solid fa-gauge-high"></i> Access the centralized monitoring dashboard</div>
-          <div class="perk"><i class="fa-solid fa-shield-halved"></i> Admin accounts provisioned separately</div>
+  <div class="su-card">
+
+    <?php /* ══════════ FORM HALF ══════════ */ ?>
+    <div class="su-form-half">
+      <h1 class="su-title"><?= $ms ? 'Finish setting up' : 'Get started' ?></h1>
+      <p class="su-lead">Student accounts only &middot; three quick steps.</p>
+
+      <?php if ($ms): ?>
+      <div class="su-ms-banner">
+        <div class="ms-logo"><span></span><span></span><span></span><span></span></div>
+        <div>
+          <strong>Hi, <?= $h(ucfirst(strtolower((string)strtok($ms['full_name'], ' ')))) ?>!</strong>
+          Your name and DLSU-D email came from Microsoft. Add your student number and a password to finish.
         </div>
       </div>
+      <?php else: ?>
+      <a href="../auth/microsoft_login.php" class="btn-microsoft">
+        <div class="ms-logo"><span></span><span></span><span></span><span></span></div>
+        <div class="ms-meta">
+          <span class="ms-main">Continue with Microsoft</span>
+          <span class="ms-sub">@dlsud.edu.ph only &middot; fills in your details</span>
+        </div>
+      </a>
+      <div class="su-or">or fill in manually</div>
+      <?php endif; ?>
+
+      <ol class="su-steps" aria-label="Sign-up progress">
+        <li class="is-on is-current" data-step="0"><span>1</span>Details</li>
+        <li data-step="1"><span>2</span>Password</li>
+        <li data-step="2"><span>3</span>Confirm</li>
+      </ol>
+
+      <div class="error-box" id="errorBox" role="alert"><i class="fa-solid fa-circle-exclamation"></i><p id="errorMsg"></p></div>
+
+      <form id="signupForm" novalidate>
+        <input type="hidden" name="csrf_token" value="<?= $h(spotit_csrf_token()) ?>"/>
+
+        <div class="su-viewport">
+          <div class="su-track" id="suTrack">
+
+            <?php /* STEP 1: details */ ?>
+            <section class="su-panel" data-panel="0">
+              <div class="field">
+                <label for="full_name">Full name</label>
+                <input type="text" id="full_name" name="full_name" placeholder="e.g. Maria Santos"
+                       autocomplete="name" value="<?= $ms ? $h($ms['full_name']) : '' ?>"/>
+                <div class="field-err" id="nameErr">Full name is required.</div>
+              </div>
+              <div class="field">
+                <label for="email">DLSU-D email
+                  <?php if ($ms): ?><span class="lock-tag"><i class="fa-solid fa-lock"></i> From Microsoft</span><?php endif; ?>
+                </label>
+                <input type="email" id="email" name="email" placeholder="yourname@dlsud.edu.ph"
+                       autocomplete="email" <?= $ms ? 'value="' . $h($ms['email']) . '" readonly' : '' ?>/>
+                <div class="field-err" id="emailErr">Use your @dlsud.edu.ph address.</div>
+              </div>
+              <div class="field">
+                <label for="id_number">Student number</label>
+                <input type="text" id="id_number" name="id_number" placeholder="e.g. 202330005"
+                       inputmode="numeric" maxlength="9" autocomplete="off"/>
+                <div class="field-err" id="idErr">Student number must be exactly 9 digits.</div>
+              </div>
+              <button type="button" class="btn-submit su-next" data-go="1">Next <i class="fa-solid fa-arrow-right"></i></button>
+            </section>
+
+            <?php /* STEP 2: password */ ?>
+            <section class="su-panel" data-panel="1" aria-hidden="true">
+              <div class="field">
+                <label for="password">Password</label>
+                <div class="pw-wrap">
+                  <input type="password" id="password" name="password" placeholder="Create a password" autocomplete="new-password"/>
+                  <button type="button" class="toggle-pw" data-for="password" tabindex="-1" aria-label="Show password"><i class="fa-regular fa-eye"></i></button>
+                </div>
+                <ul class="pw-rules" id="pwRules">
+                  <li data-rule="len"><i class="fa-solid fa-circle"></i>8 characters minimum</li>
+                  <li data-rule="upper"><i class="fa-solid fa-circle"></i>One uppercase letter</li>
+                  <li data-rule="lower"><i class="fa-solid fa-circle"></i>One lowercase letter</li>
+                  <li data-rule="num"><i class="fa-solid fa-circle"></i>One number</li>
+                  <li data-rule="special"><i class="fa-solid fa-circle"></i>One special character</li>
+                </ul>
+              </div>
+              <div class="field">
+                <label for="confirm_password">Confirm password</label>
+                <div class="pw-wrap">
+                  <input type="password" id="confirm_password" name="confirm_password" placeholder="Re-enter your password" autocomplete="new-password"/>
+                  <button type="button" class="toggle-pw" data-for="confirm_password" tabindex="-1" aria-label="Show password"><i class="fa-regular fa-eye"></i></button>
+                </div>
+                <div class="field-err" id="cpwErr">Passwords do not match.</div>
+              </div>
+              <div class="su-nav">
+                <button type="button" class="btn-ghost su-back" data-go="0"><i class="fa-solid fa-arrow-left"></i> Back</button>
+                <button type="button" class="btn-submit su-next" data-go="2">Next <i class="fa-solid fa-arrow-right"></i></button>
+              </div>
+            </section>
+
+            <?php /* STEP 3: confirm */ ?>
+            <section class="su-panel" data-panel="2" aria-hidden="true">
+              <dl class="su-review">
+                <div><dt>Name</dt><dd id="rvName">—</dd></div>
+                <div><dt>Email</dt><dd id="rvEmail">—</dd></div>
+                <div><dt>Student no.</dt><dd id="rvId">—</dd></div>
+                <div><dt>Account</dt><dd>Student</dd></div>
+              </dl>
+              <div class="cf-turnstile" data-sitekey="<?= $h(CF_TURNSTILE_SITE_KEY) ?>" data-theme="light"></div>
+              <div class="terms-row">
+                <input type="checkbox" id="acceptTerms"/>
+                <label for="acceptTerms">I agree to the <a href="terms.php" target="_blank">Terms of Use</a> and the <a href="privacy-policy.php" target="_blank">Privacy Policy</a>.</label>
+              </div>
+              <div class="field-err" id="termsErr">Please agree to the Terms of Use to continue.</div>
+              <div class="su-nav">
+                <button type="button" class="btn-ghost su-back" data-go="1"><i class="fa-solid fa-arrow-left"></i> Back</button>
+                <button type="submit" class="btn-submit" id="submitBtn">
+                  <span class="btn-label"><i class="fa-solid fa-user-plus"></i> Create account</span>
+                  <div class="btn-spinner"></div>
+                </button>
+              </div>
+            </section>
+
+          </div>
+        </div>
+      </form>
+
+      <p class="su-login">Already have an account? <a href="login.php">Sign in</a></p>
     </div>
-    <div class="panel-footer">
-      &copy; 2026 S.P.O.T.-IT — BS Computer Engineering Thesis<br/>
-      De La Salle University – Dasmariñas · Authorized use only.
-    </div>
-  </aside>
 
-  <!-- RIGHT PANEL -->
-  <main class="right-panel" style="align-items:flex-start;padding-top:2.5rem;padding-bottom:2.5rem;">
-    <button class="theme-btn" onclick="toggleTheme()" aria-label="Toggle theme">
-      <i class="fa-solid fa-circle-half-stroke"></i>
-    </button>
-
-    <div class="form-container" style="max-width:460px;">
-      <div class="form-header">
-        <div class="form-eyebrow"><span class="dot"></span> New Account</div>
-        <h1 class="form-title">Create your account.</h1>
-        <p class="form-subtitle">Register using your DLSU-D Microsoft account — it's the fastest way.</p>
-      </div>
-
-      <div class="form-card">
-
-        <!-- Primary: Microsoft OAuth -->
-        <a href="../auth/microsoft_login.php" class="btn-microsoft">
-          <div class="ms-logo"><span></span><span></span><span></span><span></span></div>
-          <div class="ms-meta">
-            <span class="ms-main">Continue with Microsoft</span>
-            <span class="ms-sub">Auto-registers with @dlsud.edu.ph account</span>
-          </div>
-        </a>
-
-        <div class="or-divider"><span class="or-text">or register manually</span></div>
-
-        <!-- Manual form -->
-        <form id="signupForm" novalidate>
-          <!-- Session-backed and actually validated by signup_handler.php. -->
-          <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(spotit_csrf_token(), ENT_QUOTES, 'UTF-8') ?>"/>
-
-          <!-- Personal info section -->
-          <div class="form-section-label">Personal Information</div>
-
-          <div class="form-group">
-            <label class="form-label" for="full_name">Full Name</label>
-            <div class="input-wrap">
-              <i class="fa-solid fa-user input-icon"></i>
-              <input type="text" id="full_name" name="full_name" class="form-control"
-                     placeholder="e.g. Maria Santos" autocomplete="name" oninput="updateSubmit()"/>
-            </div>
-            <div class="field-error" id="nameError"><i class="fa-solid fa-circle-exclamation"></i><span>Full name is required.</span></div>
-          </div>
-
-          <div class="form-group">
-            <label class="form-label" for="email">University Email</label>
-            <div class="input-wrap">
-              <i class="fa-solid fa-envelope input-icon"></i>
-              <input type="email" id="email" name="email" class="form-control"
-                     placeholder="e.g. m.santos@dlsud.edu.ph"
-                     autocomplete="email" oninput="onEmailInput(this)"/>
-              <div class="domain-badge" id="domainBadge">@dlsud.edu.ph</div>
-            </div>
-            <div class="field-error" id="emailError"><i class="fa-solid fa-circle-exclamation"></i><span id="emailMsg">Enter your @dlsud.edu.ph email.</span></div>
-          </div>
-
-          <div class="form-group">
-            <label class="form-label" for="id_number">University ID Number</label>
-            <div class="input-wrap">
-              <i class="fa-solid fa-id-badge input-icon"></i>
-              <input type="text" id="id_number" name="id_number" class="form-control"
-                     placeholder="e.g. 2021-00001" maxlength="20" oninput="updateSubmit()"/>
-            </div>
-            <div style="font-size:.7rem;color:var(--text-dim);margin-top:.3rem;">Format: YYYY-NNNNN (e.g. 2021-00001)</div>
-          </div>
-
-          <!-- ROLE PICKER REMOVED 2026-08-22.
-               It offered "Staff", and login_handler.php normalises the staff
-               role into an admin SESSION (CLAUDE.md §2) - so this control was
-               a public self-service route into the admin dashboard. Signup is
-               now always a student account; signup_handler.php ignores any
-               submitted role rather than validating one, so restoring a picker
-               here cannot silently re-open the hole. -->
-          <div class="form-section-label" style="margin-top:1.2rem;">Account Type</div>
-          <div style="font-size:.72rem;color:var(--text-muted);margin-bottom:1.2rem;line-height:1.6;">
-            <i class="fa-solid fa-graduation-cap" style="font-size:.66rem;color:var(--green-main);"></i>
-            Registering creates a <strong>Student</strong> account &mdash; browse recovered items
-            and submit claim requests.
-            <br/>
-            <i class="fa-solid fa-lock" style="font-size:.6rem;"></i>
-            Staff and administrator access is granted by an existing administrator, never by signing up.
-          </div>
-
-          <!-- Password -->
-          <div class="form-section-label">Security</div>
-
-          <div class="form-group">
-            <label class="form-label" for="password">Password</label>
-            <div class="input-wrap">
-              <i class="fa-solid fa-lock input-icon"></i>
-              <input type="password" id="password" name="password" class="form-control"
-                     placeholder="Min. 8 characters" autocomplete="new-password" oninput="checkPassword()"/>
-              <button type="button" class="btn-pw" onclick="togglePw('password','pwEye')" aria-label="Toggle">
-                <i class="fa-regular fa-eye" id="pwEye"></i>
-              </button>
-            </div>
-            <!-- Strength bar -->
-            <div class="pw-strength-bar" id="pwStrengthBar">
-              <div class="pw-strength-fill" id="pwFill"></div>
-            </div>
-            <div class="pw-strength-label" id="pwStrengthLabel"></div>
-            <div class="field-error" id="pwError"><i class="fa-solid fa-circle-exclamation"></i><span id="pwMsg">Password must be at least 8 characters.</span></div>
-          </div>
-
-          <div class="form-group">
-            <label class="form-label" for="confirm_password">Confirm Password</label>
-            <div class="input-wrap">
-              <i class="fa-solid fa-lock input-icon"></i>
-              <input type="password" id="confirm_password" name="confirm_password" class="form-control"
-                     placeholder="Re-enter password" autocomplete="new-password" oninput="checkConfirm()"/>
-              <button type="button" class="btn-pw" onclick="togglePw('confirm_password','cpwEye')" aria-label="Toggle">
-                <i class="fa-regular fa-eye" id="cpwEye"></i>
-              </button>
-            </div>
-            <div class="field-error" id="cpwError"><i class="fa-solid fa-circle-exclamation"></i><span>Passwords do not match.</span></div>
-          </div>
-
-          <!-- Cloudflare Turnstile -->
-          <div class="cf-turnstile" data-sitekey="<?= htmlspecialchars(CF_TURNSTILE_SITE_KEY, ENT_QUOTES, 'UTF-8') ?>" data-theme="light"></div>
-
-          <!-- Terms -->
-          <label class="terms-label" id="termsLabel">
-            <input type="checkbox" id="acceptTerms" onchange="updateSubmit()"/>
-            I agree to the <a href="terms.php" target="_blank">Terms and Conditions</a> and
-            <a href="privacy-policy.php" target="_blank">Privacy Policy</a>. I understand this platform is for
-            authorized university monitoring only.
-          </label>
-
-          <!-- Submit -->
-          <button type="submit" class="btn-submit" id="submitBtn" disabled>
-            <span class="btn-label"><i class="fa-solid fa-user-plus"></i> Create Account</span>
-            <div class="btn-spinner"></div>
-          </button>
-        </form>
-
-        <p class="register-prompt">Already have an account? <a href="login.php">Sign in here</a></p>
-      </div>
-
-      <div class="security-note">
-        <i class="fa-solid fa-lock" style="font-size:.6rem;"></i>
-        Secured with Microsoft OAuth 2.0 · @dlsud.edu.ph accounts only
+    <?php /* ══════════ PHOTO HALF ══════════ */ ?>
+    <div class="su-image-half" aria-hidden="true">
+      <img class="su-photo" src="../assets/images/backgrounds/auth-lab.jpg" alt="" onerror="this.style.display='none'">
+      <div class="su-emblem">
+        <img src="../assets/images/brand/logo-mark.png" alt="">
+        <div class="su-emblem-shadow"></div>
+        <h3>S.P.O.T.-IT</h3>
+        <p>Lost something in a CEAT lab? Start here.</p>
       </div>
     </div>
-  </main>
-</div>
+
+  </div>
+</main>
+
+<?php include __DIR__ . '/partials/public-footer.php'; ?>
 
 <div class="toast-stack" id="toastStack"></div>
 
-<script src="../assets/js/spotit.js"></script>
-<script>
-const ALLOWED_DOMAIN = '@dlsud.edu.ph';
-let pwOk = false, cpwOk = false, emailOk = false;
-
-function onEmailInput(input) {
-  const val = input.value.trim().toLowerCase();
-  const badge = document.getElementById('domainBadge');
-  const warn  = document.getElementById('domainWarning');
-  const err   = document.getElementById('emailError');
-  input.classList.remove('invalid'); err.classList.remove('show');
-
-  if (!val) { badge.classList.remove('valid'); badge.textContent = '@dlsud.edu.ph'; emailOk = false; updateSubmit(); return; }
-  if (val.includes('@')) {
-    const domain = '@' + val.split('@').slice(1).join('@');
-    if (domain === ALLOWED_DOMAIN) {
-      badge.classList.add('valid'); badge.textContent = '✓ DLSU-D'; emailOk = true;
-    } else if (val.split('@')[1]) {
-      badge.classList.remove('valid'); badge.textContent = '✗ Invalid';
-      input.classList.add('invalid');
-      document.getElementById('emailMsg').textContent = 'Only @dlsud.edu.ph addresses are accepted.';
-      err.classList.add('show'); emailOk = false;
-    } else { badge.classList.remove('valid'); badge.textContent = '@dlsud.edu.ph'; emailOk = false; }
-  } else { badge.classList.remove('valid'); badge.textContent = '@dlsud.edu.ph'; emailOk = false; }
-  updateSubmit();
-}
-
-function checkPassword() {
-  const pw = document.getElementById('password').value;
-  const fill = document.getElementById('pwFill');
-  const label = document.getElementById('pwStrengthLabel');
-  const err = document.getElementById('pwError');
-  err.classList.remove('show'); document.getElementById('password').classList.remove('invalid');
-
-  let score = 0;
-  if (pw.length >= 8)  score++;
-  if (/[A-Z]/.test(pw)) score++;
-  if (/[0-9]/.test(pw)) score++;
-  if (/[^A-Za-z0-9]/.test(pw)) score++;
-
-  const levels = [
-    { pct: '25%', cls: 'weak',   txt: 'Weak' },
-    { pct: '50%', cls: 'fair',   txt: 'Fair' },
-    { pct: '75%', cls: 'good',   txt: 'Good' },
-    { pct: '100%',cls: 'strong', txt: 'Strong' },
-  ];
-  const lvl = levels[Math.max(0, score - 1)] || levels[0];
-  fill.style.width = pw.length ? lvl.pct : '0';
-  fill.className = 'pw-strength-fill ' + (pw.length ? lvl.cls : '');
-  label.textContent = pw.length ? lvl.txt : '';
-  label.className = 'pw-strength-label ' + (pw.length ? lvl.cls : '');
-
-  pwOk = pw.length >= 8;
-  if (!pwOk && pw.length) {
-    document.getElementById('password').classList.add('invalid');
-    document.getElementById('pwMsg').textContent = 'Password must be at least 8 characters.';
-    err.classList.add('show');
-  }
-  checkConfirm();
-  updateSubmit();
-}
-
-function checkConfirm() {
-  const pw  = document.getElementById('password').value;
-  const cpw = document.getElementById('confirm_password').value;
-  const err = document.getElementById('cpwError');
-  err.classList.remove('show'); document.getElementById('confirm_password').classList.remove('invalid');
-  if (cpw && cpw !== pw) {
-    document.getElementById('confirm_password').classList.add('invalid');
-    err.classList.add('show'); cpwOk = false;
-  } else { cpwOk = cpw.length > 0 && cpw === pw; }
-  updateSubmit();
-}
-
-/* ── Cloudflare Turnstile ── */
-function refreshCaptcha() {
-  if (window.turnstile) {
-    try { turnstile.reset(); } catch (e) {}
-  }
-}
-function resetCaptcha() {
-  refreshCaptcha();
-}
-
-function updateSubmit() {
-  const name  = document.getElementById('full_name').value.trim();
-  const idNum = document.getElementById('id_number').value.trim();
-  const terms = document.getElementById('acceptTerms').checked;
-  document.getElementById('submitBtn').disabled = !(name && emailOk && idNum && pwOk && cpwOk && terms);
-}
-
-function togglePw(inputId, iconId) {
-  const inp = document.getElementById(inputId);
-  const ico = document.getElementById(iconId);
-  if (inp.type === 'password') { inp.type = 'text'; ico.className = 'fa-regular fa-eye-slash'; }
-  else { inp.type = 'password'; ico.className = 'fa-regular fa-eye'; }
-}
-
-document.getElementById('signupForm').addEventListener('submit', async function(e) {
-  e.preventDefault();
-  const btn = document.getElementById('submitBtn');
-
-  const turnstileResponse = document.querySelector('[name="cf-turnstile-response"]')?.value;
-  if (!turnstileResponse) {
-    showToast('error', 'Please complete the Cloudflare security verification.');
-    return;
-  }
-
-  btn.classList.add('loading'); btn.disabled = true;
-
-  const fd = new FormData(this);
-  try {
-    const res  = await fetch('../auth/signup_handler.php', { method: 'POST', body: fd });
-    const data = await res.json();
-    btn.classList.remove('loading');
-    if (data.success) {
-      showToast('success', 'Account created! Redirecting to login…');
-      setTimeout(() => { window.location.href = 'login.php?registered=1'; }, 1200);
-    } else {
-      if (data.csrf_invalid) {
-        showToast('error', data.message || 'Your session expired. Reloading…');
-        setTimeout(() => window.location.reload(), 1600);
-        return;
-      }
-      refreshCaptcha();
-      showToast('error', data.message || 'Registration failed. Please try again.');
-      btn.disabled = false;
-    }
-  } catch {
-    btn.classList.remove('loading'); btn.disabled = false;
-    showToast('error', 'Network error. Please try again.');
-  }
-});
-</script>
+<script src="<?= spotit_asset('js/spotit.js') ?>"></script>
+<script src="<?= spotit_asset('js/password-rules.js') ?>"></script>
+<script src="<?= spotit_asset('js/pages/signup.js') ?>"></script>
 </body>
 </html>

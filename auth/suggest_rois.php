@@ -46,7 +46,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!$health['online']) {
         ms_json(['success' => false, 'message' =>
             "The detector for {$roomId} is not running, and suggestions come from its live full-resolution frame. "
-            . 'Start main.py for this room, or draw the boxes manually.'], 409);
+            . 'Switch its Detector on (Room Cameras), or draw the boxes manually.'], 409);
     }
     if (!is_dir(RUNTIME_PATH)) {
         @mkdir(RUNTIME_PATH, 0775, true);

@@ -100,8 +100,8 @@ echo "== Confirmation prompts say what will happen\n";
 $pr = ms_action_prompt(EVENT_KIND_REGISTERED, 'recovered', 'keyboard2');
 check('equipment recovery: says NOT added to Lost & Found', str_contains($pr, 'NOT be added to Lost & Found'), true);
 $pu = ms_action_prompt(EVENT_KIND_UNREGISTERED, 'recovered', 'object1');
-check('unregistered recovery: asks about physical custody', str_contains($pu, 'into custody'), true);
-check('unregistered recovery: says it becomes claimable', str_contains($pu, 'claimable'), true);
+check('unregistered recovery: says found again, to the Dispensing Room', str_contains($pu, 'found again') && str_contains($pu, 'Dispensing Room'), true);
+check('unregistered recovery: says its owner can claim it', str_contains($pu, 'claim'), true);
 check('confirm missing: says it records the staff member',
       str_contains((string) ms_action_prompt(EVENT_KIND_REGISTERED, 'confirmed_missing', 'mouse1'), 'confirmed it'), true);
 check('unsupported action: no prompt', ms_action_prompt(EVENT_KIND_REGISTERED, 'pending', 'x'), null);

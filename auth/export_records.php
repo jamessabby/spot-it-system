@@ -6,17 +6,14 @@
  * GET, admin-only. Streams a CSV of confirmed outcomes for the lab's records.
  *
  * WHY THIS EXISTS
- * process_donation.php purges the evidence trail at the end of the academic
- * year (CLAUDE.md §3c). Before that happens the lab needs a durable copy of
- * what actually concluded: who collected which item, and which items nobody
- * ever came back for. Without this the retention policy and the lab's own
- * record-keeping obligation are in direct conflict.
+ * The lab keeps a durable copy of what actually concluded: who collected which
+ * item, and which items nobody has come back for.
  *
  * WHAT IS AND IS NOT INCLUDED
  * Confirmed outcomes only:
  *   dataset=claimants  — claims.status = 'claimed'      (a physical handoff happened)
- *   dataset=unclaimed  — recovered_items.status = 'unclaimed_archived'
- *                        (the terminal never-claimed state, set by the donation purge)
+ *   dataset=unclaimed  — items still at the Dispensing Room that nobody has claimed
+ *                        (recovered_items.status 'recovered', plus any old 'unclaimed_archived')
  *
  * Raw 'pending' / 'potential' detections are deliberately EXCLUDED. Those are
  * unverified machine output — a pending detection is the system's guess, not a
@@ -118,12 +115,12 @@ try {
         }
 
     } else {
-        // 'unclaimed_archived' is the terminal never-claimed status in
-        // recovered_items — read off the enum, not assumed.
+        // Never claimed: still waiting at the Dispensing Room ('recovered'), plus
+        // rows archived by the retired year-end purge ('unclaimed_archived').
         $sql = "SELECT recovery_id, item_description, item_type, item_tier,
                        room_id, found_location, recovered_at, archived_at, source
                   FROM recovered_items
-                 WHERE status = 'unclaimed_archived'";
+                 WHERE status IN ('recovered', 'unclaimed_archived')";
         $params = [];
 
         if ($year) {
@@ -179,7 +176,7 @@ try {
 }
 
 // ── Stream ────────────────────────────────────────────────────────────────────
-$label    = $dataset === 'claimants' ? 'confirmed_claims' : 'unclaimed_donated_items';
+$label    = $dataset === 'claimants' ? 'confirmed_claims' : 'unclaimed_items';
 $filename = sprintf('spotit_%s_%s.csv', $label, $year ?: 'all');
 
 header('Content-Type: text/csv; charset=utf-8');
@@ -196,7 +193,7 @@ fwrite($out, "\xEF\xBB\xBF");
 // Provenance block — a bare CSV of names with no context is not a record.
 fputcsv($out, ['S.P.O.T.-IT — ' . ($dataset === 'claimants'
     ? 'Confirmed Item Claims'
-    : 'Unclaimed Items Processed for Donation')]);
+    : 'Unclaimed Items')]);
 fputcsv($out, [
     'Period: ' . ($year ? "calendar year {$year}" : 'all records'),
     'Generated: ' . date('Y-m-d H:i'),

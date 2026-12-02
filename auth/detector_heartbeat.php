@@ -49,6 +49,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         'rois'     => isset($_POST['roi_count']) ? (int) $_POST['roi_count'] : null,
         'missing'  => isset($_POST['missing_count']) ? (int) $_POST['missing_count'] : null,
         'version'  => substr(trim((string) ($_POST['version'] ?? '')), 0, 32),
+        'lighting' => ($_POST['lighting'] ?? '') === 'off' ? 'off' : 'ok',
     ]);
 
     echo json_encode([

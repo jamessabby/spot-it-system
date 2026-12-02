@@ -1,17 +1,24 @@
 <?php
 require_once __DIR__ . '/../auth/service_bootstrap.php';
-require_once __DIR__ . '/_guard.php';
+require_once __DIR__ . '/partials/guard.php';
 spotit_require_admin();
 
 $active_page = 'rooms'; 
 $user_role = $_SESSION['user_role'] ?? 'admin';
 
+// with no ?room= the page opens on the room list (active /
+// out of service / archived) instead of dropping straight into a feed.
+if (trim($_GET['room'] ?? '') === '') {
+    include __DIR__ . '/partials/room-list.php';
+    exit();
+}
+
 // Fetch all active production rooms from DB (excluding system DESK room)
-$activeRooms = $monitorPdo->query("SELECT room_id, room_name, baseline_count, floor FROM rooms WHERE is_active = 1 AND is_enabled = 1 AND room_id != 'DESK' ORDER BY room_id")->fetchAll();
+$activeRooms = ms_camera_setup_rooms($monitorPdo);   // services/monitoring/db.php (adds camera_count)
 $room_ids = array_column($activeRooms, 'room_id');
 
 // Read detection_mode.json state
-$dm_file = __DIR__ . '/../detection_mode.json';
+$dm_file = __DIR__ . '/../data/detection_mode.json';
 $dm = [];
 if (file_exists($dm_file)) {
     $dm = json_decode(file_get_contents($dm_file), true) ?: [];
@@ -20,14 +27,22 @@ if (file_exists($dm_file)) {
 $default_room = !empty($room_ids) ? $room_ids[0] : 'ROOM_1';
 $room_id = strtoupper(trim($_GET['room'] ?? ''));
 if (!$room_id || !in_array($room_id, $room_ids, true)) {
-    $room_id = $default_room;
+    // Unknown or out-of-service room: back to the list rather than silently
+    // switching the detector to some other room.
+    header('Location: room-monitor.php'); exit();
 }
+
+// Two-camera rooms: both feeds side by side, LEFT = camera 1, RIGHT = camera 2.
+$camCount = 1;
+foreach ($activeRooms as $ar) { if ($ar['room_id'] === $room_id) { $camCount = (int)$ar['camera_count'] === 2 ? 2 : 1; } }
 
 // Auto-sync selected room to detection_mode.json so main.py immediately switches to it
 if (($dm['room_id'] ?? '') !== $room_id) {
     $dm['room_id'] = $room_id;
     $dm['reset_paused'] = true;
     $dm['reset_rois'] = true;
+    require_once __DIR__ . '/../auth/detector_state.php';
+    $dm = detector_tag_signal($dm, 'reset', $room_id);
     $dm['updated_at'] = date('Y-m-d H:i:s');
     @file_put_contents($dm_file, json_encode($dm, JSON_PRETTY_PRINT));
 }
@@ -52,213 +67,188 @@ $timer_mode    = $dm['timer_mode'] ?? 'testing_speed';
 <html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/>
-  <title>Room Cameras — <?= htmlspecialchars($room_id) ?> — S.P.O.T.-IT</title>
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/>
+  <title>Room Cameras | <?= htmlspecialchars($room_id) ?> | S.P.O.T.-IT</title>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Atkinson+Hyperlegible+Next:ital,wght@0,300..800;1,400&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet"/>
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet"/>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.6.0/css/all.min.css"/>
-  <link rel="stylesheet" href="../assets/css/dashboard.css"/>
-  <link rel="stylesheet" href="../assets/css/room-monitor.css"/>
-  <script>(function(){document.documentElement.setAttribute('data-theme',localStorage.getItem('spotit_theme')||'light')})();</script>
+  <link rel="stylesheet" href="<?= spotit_asset('css/dashboard.css') ?>"/>
+  <link rel="stylesheet" href="<?= spotit_asset('css/pages/room-monitor.css') ?>"/>
+  <link rel="stylesheet" href="<?= spotit_asset('css/pages/room-list.css') ?>"/>
+  
+<link rel="icon" href="../assets/images/brand/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="../assets/images/brand/apple-touch-icon.png">
 </head>
 <body>
 <div class="app-shell">
-  <?php include '_sidebar.php'; ?>
+  <?php include __DIR__ . '/partials/sidebar.php'; ?>
   <div class="main-content">
     
-    <!-- Topbar -->
+    <?php /* Topbar: same pattern as Alerts (title + section); the room itself is in the page header. */ ?>
     <div class="topbar">
       <button class="tb-btn tb-hamburger" id="hamburgerBtn" onclick="toggleSidebar()"><i class="fa-solid fa-bars"></i></button>
       <div>
         <span class="topbar-title">Room Cameras</span>
-        <span class="topbar-sub"> — <strong id="topRoomId"><?= htmlspecialchars($room_id) ?></strong> · <span id="topRoomName"><?= htmlspecialchars($room_name) ?></span></span>
+        <span class="topbar-sub">Live view</span>
       </div>
-      <!-- Reflects the detector's actual heartbeat, not a hardcoded label.
-           Once main.py runs as an unattended service there is no terminal to
-           glance at, and a crashed detector otherwise looks identical to a quiet
-           room: all boxes green, no alerts, nothing visibly wrong. -->
-      <div class="live-pill" id="detectorPill" title="Checking detector...">
-        <div class="live-dot" id="detectorDot"></div><span id="detectorLabel">LIVE FEED</span>
-      </div>
-      <!-- Phase 1B: the administrative pause (rooms.monitoring_status) is a
-           separate axis from camera/detector connectivity above — a paused
-           room is not the same thing as a connection failure. Hidden unless
-           the room is actually paused. -->
-      <div class="live-pill" id="monitoringPausedPill" style="display:none;background:var(--bg-base);color:var(--text-dim);border-color:var(--border);">
-        <i class="fa-solid fa-pause" style="font-size:.6rem;"></i><span id="monitoringPausedLabel">MONITORING PAUSED</span>
-      </div>
-
-      <div class="topbar-right">
-        <!-- Room Selector -->
-        <!-- Detection mode: each option runs a different presence algorithm in main.py
-             (picked up from detection_mode.json within ~1 s, no restart). -->
-        <?php $curPipeline = in_array($dm['pipeline'] ?? '', ['classical', 'yolo'], true) ? $dm['pipeline'] : 'gatekeeper'; ?>
-        <select id="pipelineSelect" onchange="switchPipelineMode(this.value)" title="Detection mode used by the live detector"
-                style="font-family:var(--font-display);font-size:.75rem;font-weight:700;padding:6px 12px;border-radius:8px;border:1px solid var(--border);background:var(--bg-base);color:var(--text-primary);cursor:pointer;margin-right:8px;">
-          <option value="classical"  <?= $curPipeline === 'classical' ? 'selected' : '' ?>>Mode: Classical OpenCV</option>
-          <option value="gatekeeper" <?= $curPipeline === 'gatekeeper' ? 'selected' : '' ?>>Mode: OpenCV + MobileNetV2</option>
-          <option value="yolo"       <?= $curPipeline === 'yolo' ? 'selected' : '' ?>>Mode: YOLO (experimental)</option>
-        </select>
-        <!-- Equipment category (room-specific): DISPLAY ONLY. Hides other ROI boxes
-             on the video; every registered ROI keeps being monitored. Independent
-             of the detection mode above. -->
-        <select id="categorySelect" onchange="selectCategory(this.value)" title="Show only one equipment category on the video (monitoring of all items continues)"
-                style="font-family:var(--font-display);font-size:.75rem;font-weight:700;padding:6px 12px;border-radius:8px;border:1px solid var(--border);background:var(--bg-base);color:var(--text-primary);cursor:pointer;margin-right:4px;">
-          <option value="All">Show: All equipment</option>
-        </select>
-        <?php if ($user_role === 'admin'): ?>
-        <button class="btn btn-sm" onclick="openCategoryEditor()" title="Manage this room's equipment categories" style="margin-right:8px;"><i class="fa-solid fa-tags"></i></button>
-        <?php endif; ?>
-        <select id="roomSelect" onchange="switchRoom(this.value)" style="font-family:var(--font-display);font-size:.75rem;font-weight:700;padding:6px 12px;border-radius:8px;border:1px solid var(--border);background:var(--bg-base);color:var(--text-primary);cursor:pointer;">
-          <?php foreach($activeRooms as $ar): ?>
-          <option value="<?= htmlspecialchars($ar['room_id']) ?>" <?= $ar['room_id']===$room_id?'selected':'' ?>><?= htmlspecialchars($ar['room_id']) ?> — <?= htmlspecialchars($ar['room_name']) ?></option>
-          <?php endforeach; ?>
-        </select>
-
-        <!-- Speed Mode Toggle Button (Testing Speed vs Production Speed) -->
-        <button class="btn btn-sm" id="btnSpeedToggle" onclick="toggleSpeedMode()" style="font-size:.72rem;font-weight:700;padding:5px 12px;border-radius:8px;background:var(--bg-base);border:1px solid var(--border);color:var(--text-primary);">
-          <i class="fa-solid fa-gauge-high"></i> <span id="speedToggleLabel"><?= $timer_mode==='production_speed' ? 'Production Speed (30m / 1hr)' : 'Testing Speed (3s / 6s)' ?></span>
-        </button>
-
-        <button class="tb-btn" onclick="toggleTheme()"><i class="fa-solid fa-circle-half-stroke"></i></button>
-      </div>
+      <div class="topbar-right"></div>
     </div>
 
-    <div class="page-body">
-      <div style="display:grid;grid-template-columns:1fr 340px;gap:18px;align-items:start;">
+    <div class="page-body rm-page">
+      <nav class="rm-crumbs" aria-label="Breadcrumb">
+        <a href="room-monitor.php"><i class="fa-solid fa-arrow-left"></i> All rooms</a>
+        <span>/</span><span aria-current="page"><?= htmlspecialchars($room_id) ?></span>
+      </nav>
 
-        <!-- LEFT: CCTV Feed & Controls -->
-        <div style="display:flex;flex-direction:column;gap:18px;">
-
-          <!-- Stat Cards Bar -->
-          <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px;">
-            <div class="stat-card"><div class="stat-icon alert"><i class="fa-solid fa-circle-minus"></i></div><div><div class="stat-num" id="statLiveCount"><?= $liveCount ?? 0 ?></div><div class="stat-label">Live Count</div></div></div>
-            <div class="stat-card"><div class="stat-icon info"><i class="fa-solid fa-bullseye"></i></div><div><div class="stat-num" id="statBaseline"><?= $baseline_count ?></div><div class="stat-label">Baseline</div></div></div>
-            <div class="stat-card"><div class="stat-icon alert"><i class="fa-solid fa-triangle-exclamation"></i></div><div><div class="stat-num" id="statDeviation" style="color:var(--text-dim);">0</div><div class="stat-label">Deviations</div></div></div>
-            <div class="stat-card"><div class="stat-icon warn"><i class="fa-solid fa-clock"></i></div><div><div class="stat-num" id="statStatusBadge" style="font-size:.85rem;font-weight:700;color:var(--ok);">NORMAL</div><div class="stat-label">Room Status</div></div></div>
+      <?php /* Room header: identity + live status on the left, everyday controls on the right. */ ?>
+      <section class="rm-head">
+        <div class="rm-head-id">
+          <h1 class="rm-head-name"><?= htmlspecialchars($room_name) ?></h1>
+          <div class="rm-head-meta">
+            <span class="rm-head-code"><?= htmlspecialchars($room_id) ?></span>
+            <span><?= htmlspecialchars($floor_level) ?></span><span class="sep">·</span><span><?= $camCount === 2 ? '2 cameras' : '1 camera' ?></span>
           </div>
-
-          <!-- CCTV Feed Card with Camera Player & Top Header Controls -->
-          <div class="card">
-            <div class="card-head" style="flex-wrap:wrap;gap:10px;">
-              <div class="card-title">
-                <i class="fa-solid fa-video"></i> Live CCTV Feed — <span id="cardRoomTitle"><?= htmlspecialchars($room_id) ?></span>
-                <span id="prodModeBadge" class="badge badge-info" style="margin-left:8px;font-size:.65rem;">
-                  <?= $is_production ? 'PRODUCTION MODE' : 'TESTING MODE' ?>
-                </span>
-              </div>
-
-              <!-- Top Camera Controls Header -->
-              <div style="display:flex;gap:6px;align-items:center;margin-left:auto;flex-wrap:wrap;">
-                <?php if ($user_role === 'admin'): ?>
-                <a href="camera-setup.php?room=<?= urlencode($room_id) ?>" class="btn btn-sm" style="font-size:.72rem;font-weight:700;background:var(--ok-bg);color:var(--ok);border:1px solid var(--ok-border);text-decoration:none;">
-                  <i class="fa-solid fa-sliders"></i> Calibrate in Camera Setup
-                </a>
-                <?php endif; ?>
-                <button class="btn btn-sm" id="btnDismissRecal" onclick="dismissRecalibrationAlert()" style="font-size:.72rem;font-weight:700;background:var(--alert-bg);border:1px solid rgba(220,53,69,0.3);color:var(--alert);" title="Dismiss mass deviation / false alarm pause">
-                  <i class="fa-solid fa-circle-xmark"></i> Dismiss Recalibration Alert
-                </button>
-                <button class="btn btn-sm" id="btnDismissAlerts" onclick="dismissAlerts()" style="font-size:.72rem;font-weight:700;background:var(--warn-bg);border:1px solid rgba(255,193,7,0.3);color:var(--warn);" title="Dismiss all active alert detections for this room">
-                  <i class="fa-solid fa-bell-slash"></i> Dismiss Alerts
-                </button>
-                <button class="btn btn-sm" onclick="clearMovementSnapshots()" style="font-size:.72rem;font-weight:700;background:rgba(255,193,7,0.15);border:1px solid rgba(255,193,7,0.4);color:#ffc107;" title="Delete generated movement snapshot images">
-                  <i class="fa-solid fa-broom"></i> Clear Snapshots
-                </button>
-                <button class="btn btn-sm" onclick="toggleCamFullScreen()" style="font-size:.72rem;font-weight:700;background:var(--bg-base);border:1px solid var(--border);">
-                  <i class="fa-solid fa-expand"></i> Full Screen
-                </button>
-              </div>
-            </div>
-
-            <!-- Video Player Box -->
-            <div id="camVideoBox" style="position:relative;background:#000;border-radius:0 0 12px 12px;overflow:hidden;min-height:420px;display:flex;align-items:center;justify-content:center;">
-              
-              <!-- Stream Overlay Badge -->
-              <div style="position:absolute;top:12px;left:12px;display:flex;gap:8px;align-items:center;z-index:6;">
-                <span class="badge badge-ok" style="font-size:.65rem;padding:4px 10px;background:rgba(0,0,0,.65);color:#00ff88;border:1px solid rgba(0,255,136,.3);backdrop-filter:blur(4px);">
-                  <span class="bdot" style="background:#00ff88;"></span> LIVE STREAM
-                </span>
-                <span id="timerSpeedHud" class="badge" style="font-size:.65rem;padding:4px 10px;background:rgba(0,0,0,.65);color:#ffc107;border:1px solid rgba(255,193,7,.3);backdrop-filter:blur(4px);">
-                  TIMER: <?= $timer_mode==='production_speed' ? '30m / 1hr' : '3s / 6s' ?>
-                </span>
-              </div>
-            </div>
-
-            <div style="padding:10px 16px;background:var(--bg-base);border-top:1px solid var(--border);display:flex;align-items:center;font-size:.72rem;color:var(--text-dim);">
-              <i class="fa-solid fa-circle-info" style="margin-right:6px;"></i>
-              <span id="streamFooterText">Tapo RTSP Stream Proxy · Active Room: <strong><?= htmlspecialchars($room_id) ?></strong></span>
-            </div>
+          <div class="rm-head-chips">
+            <?php /* Detector heartbeat (not a hardcoded label): a crashed detector otherwise looks like a quiet room. */ ?>
+            <span class="rm-chip" id="detectorPill" title="Checking detector..."><span class="live-dot" id="detectorDot"></span><span id="detectorLabel">Checking…</span></span>
+            <?php /* Administrative pause (rooms.monitoring_status): a separate axis from connectivity; hidden unless paused. */ ?>
+            <span class="rm-chip is-paused" id="monitoringPausedPill" style="display:none;"><i class="fa-solid fa-pause"></i><span id="monitoringPausedLabel">Monitoring paused</span></span>
           </div>
         </div>
 
-        <!-- RIGHT SIDEBAR: Stage Tracker, Event Log & Room Details -->
-        <div style="display:flex;flex-direction:column;gap:18px;">
-
-          <!-- Stage Tracker Card -->
-          <div class="card">
-            <div class="card-head"><div class="card-title"><i class="fa-solid fa-diagram-project"></i> Detection Stage Tracker</div></div>
-            <div style="padding:16px;">
-              <div style="display:flex;flex-direction:column;gap:14px;">
-                <div id="stageStep1" style="display:flex;gap:10px;align-items:center;opacity:0.5;">
-                  <div style="width:12px;height:12px;border-radius:50%;background:var(--text-dim);"></div>
-                  <div>
-                    <div style="font-size:.78rem;font-weight:700;">First Detected</div>
-                    <div style="font-size:.68rem;color:var(--text-dim);" id="stageTs1">No active deviation</div>
-                  </div>
+        <div class="rm-head-tools">
+          <?php if ($camCount === 2): ?>
+          <label class="rm-view" title="Show both cameras, or one of them">
+            <i class="fa-solid fa-table-columns"></i>
+            <select id="camViewSelect" onchange="setCamView(this.value)" aria-label="Camera view">
+              <option value="both">Both cameras</option>
+              <option value="l">LEFT · CAM01</option>
+              <option value="r">RIGHT · CAM02</option>
+            </select>
+          </label>
+          <?php endif; ?>
+          <?php /* Detector on/off: starts/stops main.py for this room (both cameras in a two-camera room). auth/detector_process.php. */ ?>
+          <label class="rl-switch rm-det-switch" title="Start or stop this room's detector">
+            <input type="checkbox" role="switch" id="detSwitch" onchange="setRoomDetector(this)" aria-label="Detector for this room"/>
+            <span class="rl-track"><span class="rl-thumb"></span></span>
+            <span class="rl-switch-txt">Detector <b id="detSwitchState">…</b></span>
+          </label>
+          <?php if ($user_role === 'admin'): ?>
+          <a href="camera-setup.php?room=<?= urlencode($room_id) ?>" class="btn btn-sm rm-primary"><i class="fa-solid fa-sliders"></i> Calibrate</a>
+          <?php endif; ?>
+          <details class="rm-more">
+            <summary class="btn btn-sm"><i class="fa-solid fa-ellipsis"></i> More</summary>
+            <div class="rm-more-menu">
+              <div class="rm-more-label">Advanced settings</div>
+              <?php /* Detection mode: each option runs a different presence algorithm in main.py (picked up from detection_mode.json within ~1 s, no restart). */ ?>
+              <?php $curPipeline = in_array($dm['pipeline'] ?? '', ['classical', 'yolo'], true) ? $dm['pipeline'] : 'gatekeeper'; ?>
+<?php $methodNames = ['classical' => 'OpenCV only', 'gatekeeper' => 'OpenCV + MobileNetV2', 'yolo' => 'YOLOX-S (experimental)']; ?>
+              <?php /* The method is one setting for every room's detector, so it is changed in Settings, not per room. */ ?>
+              <div class="rm-field"><span>Detection method</span>
+                <div class="rm-method"><b><?= htmlspecialchars($methodNames[$curPipeline]) ?></b>
+                  <a href="settings.php#detection">Change in Settings <i class="fa-solid fa-arrow-right"></i></a></div>
+              </div>
+              <?php /* Equipment category: DISPLAY ONLY. Hides other ROI boxes on the video; every registered ROI keeps being monitored. */ ?>
+              <div class="rm-field"><span>Show on video</span>
+                <div class="rm-field-row">
+                  <select id="categorySelect" onchange="selectCategory(this.value)" class="rm-select"><option value="All">All equipment</option></select>
+                  <?php if ($user_role === 'admin'): ?>
+                  <button class="btn btn-sm" type="button" onclick="openCategoryEditor()" title="Manage this room's equipment categories" aria-label="Equipment categories"><i class="fa-solid fa-tags"></i></button>
+                  <?php endif; ?>
                 </div>
-
-                <div id="stageStep2" style="display:flex;gap:10px;align-items:center;opacity:0.5;">
-                  <div style="width:12px;height:12px;border-radius:50%;background:var(--warn);"></div>
-                  <div>
-                    <div style="font-size:.78rem;font-weight:700;">Stage 1: Potentially Lost</div>
-                    <div style="font-size:.68rem;color:var(--text-dim);" id="stageTs2">Threshold: <span id="threshText1"><?= $timer_mode==='production_speed' ? '30 mins' : '3 secs' ?></span></div>
-                  </div>
-                </div>
-
-                <div id="stageStep3" style="display:flex;gap:10px;align-items:center;opacity:0.5;">
-                  <div style="width:12px;height:12px;border-radius:50%;background:var(--alert);"></div>
-                  <div>
-                    <div style="font-size:.78rem;font-weight:700;">Stage 2: Confirmed Missing</div>
-                    <div style="font-size:.68rem;color:var(--text-dim);" id="stageTs3">Threshold: <span id="threshText2"><?= $timer_mode==='production_speed' ? '1 hour' : '6 secs' ?></span></div>
-                  </div>
-                </div>
               </div>
+              <?php /* Testing speed (3 s / 6 s) vs production speed (30 min / 1 h) escalation timers. */ ?>
+              <button class="btn btn-sm" id="btnSpeedToggle" type="button" onclick="toggleSpeedMode()">
+                <i class="fa-solid fa-gauge-high"></i> <span id="speedToggleLabel"><?= $timer_mode==='production_speed' ? 'Timers: production (30 min / 1 h)' : 'Timers: testing (3 s / 6 s)' ?></span>
+              </button>
+              <div class="rm-more-sep"></div>
+              <button class="btn btn-sm" id="btnDismissRecal" onclick="dismissRecalibrationAlert()" title="Dismiss mass deviation / false alarm pause">
+                <i class="fa-solid fa-circle-xmark"></i> Dismiss Recalibration Alert
+              </button>
+              <button class="btn btn-sm" id="btnDismissAlerts" onclick="dismissAlerts()" title="Dismiss all active alert detections for this room">
+                <i class="fa-solid fa-bell-slash"></i> Dismiss Alerts
+              </button>
             </div>
-          </div>
-
-          <!-- Room Details Metadata Card -->
-          <div class="card">
-            <div class="card-head"><div class="card-title"><i class="fa-solid fa-circle-info"></i> Room Info</div></div>
-            <div style="padding:16px;font-size:.78rem;display:flex;flex-direction:column;gap:10px;">
-              <div style="display:flex;justify-content:space-between;border-bottom:1px solid var(--border);padding-bottom:6px;">
-                <span style="color:var(--text-dim);">Room ID:</span><strong id="infoRoomId"><?= htmlspecialchars($room_id) ?></strong>
-              </div>
-              <div style="display:flex;justify-content:space-between;border-bottom:1px solid var(--border);padding-bottom:6px;">
-                <span style="color:var(--text-dim);">Room Name:</span><strong id="infoRoomName"><?= htmlspecialchars($room_name) ?></strong>
-              </div>
-              <div style="display:flex;justify-content:space-between;border-bottom:1px solid var(--border);padding-bottom:6px;">
-                <span style="color:var(--text-dim);">Floor Level:</span><strong id="infoFloor"><?= htmlspecialchars($floor_level) ?></strong>
-              </div>
-              <div style="display:flex;justify-content:space-between;">
-                <span style="color:var(--text-dim);">CCTV Cameras:</span><strong>1 Active Stand</strong>
-              </div>
-            </div>
-          </div>
-
-          <!-- Room Event Log -->
-          <div class="card">
-            <div class="card-head"><div class="card-title"><i class="fa-solid fa-list-check"></i> Room Event Log</div></div>
-            <div style="padding:12px;max-height:260px;overflow-y:auto;" id="roomEventLogContainer">
-              <div style="text-align:center;color:var(--text-dim);font-size:.75rem;padding:14px;">Loading logs…</div>
-            </div>
-          </div>
-
+          </details>
         </div>
+      </section>
+
+      <div class="rm-grid">
+        <div class="rm-main-col">
+        <?php /* Video first. Two-camera rooms: LEFT = camera 1, RIGHT = camera 2, each its own detector and full-screen button. */ ?>
+        <section class="rm-feed-card">
+          <div class="rm-feed-head">
+            <h2 class="rm-sec-title"><i class="fa-solid fa-video"></i> Live CCTV</h2>
+            <span id="prodModeBadge" class="rm-mode-badge"><?= $is_production ? 'Production mode' : 'Testing mode' ?></span>
+            <button class="btn btn-sm rm-fs-all" onclick="toggleCamFullScreen()" title="Full screen (what is shown now)"><i class="fa-solid fa-expand"></i> Full screen</button>
+          </div>
+
+          <div class="rm-feeds<?= $camCount === 2 ? ' is-dual view-both' : '' ?>" id="camDual">
+            <div class="rm-feed" id="camVideoBox">
+              <div class="rm-feed-tools">
+                <span class="rm-det-chip" id="detChip1" title="Detector for this camera">…</span>
+                <?php if ($camCount === 2): ?><span class="rm-side is-l">CAM01 · LEFT</span><?php endif; ?>
+                <button class="rm-fs" onclick="fullScreenFeed('camVideoBox')" title="Full screen this camera" aria-label="Full screen camera 1"><i class="fa-solid fa-expand"></i></button>
+              </div>
+            </div>
+            <?php if ($camCount === 2): ?>
+            <div class="rm-feed" id="camVideoBox2">
+              <div class="rm-feed-tools">
+                <span class="rm-det-chip" id="detChip2" title="Detector for this camera">…</span>
+                <span class="rm-side is-r">CAM02 · RIGHT</span>
+                <button class="rm-fs" onclick="fullScreenFeed('camVideoBox2')" title="Full screen this camera" aria-label="Full screen camera 2"><i class="fa-solid fa-expand"></i></button>
+              </div>
+            </div>
+            <?php endif; ?>
+          </div>
+        </section>
+          <?php /* Latest five events of this room (both cameras); the full history is on the room's Alerts page. */ ?>
+          <section class="rm-recent">
+            <div class="rm-recent-head">
+              <h2 class="rm-sec-title">Recent detection activity</h2>
+              <a class="rm-log-more" href="alerts.php?room=<?= urlencode($room_id) ?>&amp;tab=history">View full event history <i class="fa-solid fa-arrow-right"></i></a>
+            </div>
+            <div id="roomEventLogContainer"><div class="rm-log-empty">Loading…</div></div>
+          </section>
+        </div>
+
+        <aside class="rm-side-col">
+          <?php /* Room status: the four live figures as one list (filled by pollRoomStatus). */ ?>
+          <section class="rm-panel">
+            <h2 class="rm-sec-title">Room status</h2>
+            <dl class="rm-status">
+              <div><dt>Live equipment</dt><dd id="statLiveCount"><?= $liveCount ?? 0 ?></dd></div>
+              <div><dt>Baseline zones</dt><dd id="statBaseline"><?= $baseline_count ?></dd></div>
+              <div><dt>Active deviations</dt><dd id="statDeviation">0</dd></div>
+              <div><dt>Overall</dt><dd><span class="rm-status-pill" id="statStatusBadge">Normal</span></dd></div>
+            </dl>
+          </section>
+
+          <?php /* Stage tracker: same steps and thresholds; collapsed until something needs it. */ ?>
+          <details class="rm-panel rm-stage" id="stagePanel">
+            <summary><span class="rm-sec-title">Detection stages</span><span class="rm-stage-sum" id="stageSummary">No active deviation</span></summary>
+            <div class="rm-stage-steps">
+              <div id="stageStep1" class="rm-stage-step" style="opacity:0.5;">
+                <span class="rm-stage-dot" style="background:var(--text-dim);"></span>
+                <div><b>First detected</b><small id="stageTs1">No active deviation</small></div>
+              </div>
+              <div id="stageStep2" class="rm-stage-step" style="opacity:0.5;">
+                <span class="rm-stage-dot" style="background:var(--warn);"></span>
+                <div><b>Stage 1: Potentially lost</b><small id="stageTs2">Threshold: <?= $timer_mode==='production_speed' ? '30 mins' : '3 secs' ?></small></div>
+              </div>
+              <div id="stageStep3" class="rm-stage-step" style="opacity:0.5;">
+                <span class="rm-stage-dot" style="background:var(--alert);"></span>
+                <div><b>Stage 2: Confirmed missing</b><small id="stageTs3">Threshold: <?= $timer_mode==='production_speed' ? '1 hour' : '6 secs' ?></small></div>
+              </div>
+            </div>
+          </details>
+        </aside>
       </div>
+
     </div>
   </div>
 </div>
 
-<script src="../assets/js/spotit.js"></script>
+<script src="<?= spotit_asset('js/spotit.js') ?>"></script>
 <script>
 let currentRoomId = "<?= htmlspecialchars($room_id) ?>";
 let currentTimerMode = "<?= htmlspecialchars($timer_mode) ?>";
@@ -271,21 +261,26 @@ async function pollRoomStatus() {
       document.getElementById('statBaseline').innerText = res.baseline_count;
       document.getElementById('statDeviation').innerText = res.missing_count;
       
+      // Overall: Paused (administrative pause) > Attention required (open deviation) > Normal.
+      const paused = res.monitoring_status && res.monitoring_status !== 'active';
       const stBadge = document.getElementById('statStatusBadge');
       if (stBadge) {
-        stBadge.innerText = res.status;
-        stBadge.style.color = (res.status === 'NORMAL') ? 'var(--ok)' : 'var(--alert)';
+        const tone = paused ? 'warn' : (res.status === 'NORMAL' ? 'ok' : 'alert');
+        stBadge.innerText = paused ? (res.monitoring_status === 'calibrating' ? 'Calibrating' : 'Paused')
+                                   : (res.status === 'NORMAL' ? 'Normal' : 'Attention required');
+        stBadge.className = 'rm-status-pill tone-' + tone;
       }
+      const devEl = document.getElementById('statDeviation');
+      if (devEl) devEl.className = +res.missing_count > 0 ? 'is-hot' : '';
 
       // Phase 1B: administrative pause, shown only when it applies — kept
       // separate from the detectorPill's camera/detector connectivity.
       const pausedPill = document.getElementById('monitoringPausedPill');
       if (pausedPill) {
-        const paused = res.monitoring_status && res.monitoring_status !== 'active';
         pausedPill.style.display = paused ? '' : 'none';
         if (paused) {
           document.getElementById('monitoringPausedLabel').textContent =
-            res.monitoring_status === 'calibrating' ? 'CALIBRATING' : 'MONITORING PAUSED';
+            res.monitoring_status === 'calibrating' ? 'Calibrating' : 'Monitoring paused';
         }
       }
 
@@ -302,6 +297,17 @@ async function pollRoomStatus() {
       const ts1 = document.getElementById('stageTs1');
       const ts2 = document.getElementById('stageTs2');
       const ts3 = document.getElementById('stageTs3');
+
+      // Stage tracker opens by itself when it has something to show (once, so a
+      // user who closes it is not fought every 2 s).
+      const stagePanel = document.getElementById('stagePanel');
+      const stageSum = document.getElementById('stageSummary');
+      const needsStages = !!res.active_deviation || paused;
+      if (stagePanel && needsStages && !stagePanel.dataset.autoOpened) { stagePanel.open = true; stagePanel.dataset.autoOpened = '1'; }
+      if (stagePanel && !needsStages) delete stagePanel.dataset.autoOpened;
+      if (stageSum) stageSum.textContent = res.active_deviation
+        ? ({ potential: 'Stage 1: potentially lost', confirmed_missing: 'Stage 2: confirmed missing' }[res.active_deviation.status] || 'Deviation detected')
+        : (paused ? 'Monitoring paused' : 'No active deviation');
 
       if (res.active_deviation) {
         const d = res.active_deviation;
@@ -325,22 +331,8 @@ async function pollRoomStatus() {
         if (ts3) ts3.innerText = `Threshold: ${res.timer_mode === 'production_speed' ? '1 hour' : '6 secs'}`;
       }
 
-      // Populate Event Log
-      const logBox = document.getElementById('roomEventLogContainer');
-      if (logBox && Array.isArray(res.logs)) {
-        if (res.logs.length === 0) {
-          logBox.innerHTML = '<div style="text-align:center;color:var(--text-dim);font-size:.75rem;padding:14px;">No events recorded for this room.</div>';
-        } else {
-          logBox.innerHTML = res.logs.slice(0, 5).map(l => `
-            <div style="padding:8px 0;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;font-size:.75rem;">
-              <div>
-                <strong>${escapeHtml(l.object_zone)}</strong> <span class="badge ${l.status==='confirmed_missing'?'badge-alert':(l.status==='potential'?'badge-warn':'badge-ok')}" style="font-size:.6rem;">${escapeHtml(l.status)}</span>
-                <div style="font-size:.65rem;color:var(--text-dim);">${escapeHtml(l.detected_at)}</div>
-              </div>
-            </div>
-          `).join('');
-        }
-      }
+      // Event log (rendered from the same poll)
+      if (Array.isArray(res.logs)) { roomLogs = res.logs; renderEventLog(); }
     }
   } catch (err) {
     console.warn("Polling room error:", err);
@@ -369,7 +361,7 @@ async function toggleSpeedMode() {
       body: new URLSearchParams({ timer_mode: newSpeed })
     });
     if (res && res.success) {
-      showToast('success', `Timer speed changed to ${newSpeed === 'production_speed' ? 'Production (30m / 1hr)' : 'Testing (3s / 6s)'}`);
+      showToast('success', `Timers set to ${newSpeed === 'production_speed' ? 'production (30 min / 1 h)' : 'testing (3 s / 6 s)'}`);
       setTimeout(() => location.reload(), 600);
     }
   } catch (err) {
@@ -395,7 +387,7 @@ async function captureBaseline() {
 }
 
 async function dismissRecalibrationAlert() {
-  if (!confirm(`Dismiss mass deviation / recalibration alert for ${currentRoomId} and unpause monitoring?`)) return;
+  if (!(await spotitConfirm(`Monitoring of ${currentRoomId} resumes with the current baseline.`, { title: 'Dismiss the mass-deviation alert?', ok: 'Dismiss and resume' }))) return;
   const btn = document.getElementById('btnDismissRecal');
   const restore = () => { if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fa-solid fa-circle-xmark"></i> Dismiss Recalibration Alert'; } };
   if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Unpausing...'; }
@@ -420,14 +412,13 @@ async function dismissRecalibrationAlert() {
 
 // Never let a missing helper leave a button spinning forever: toast failures must
 // not escape, and the button is restored in finally so it resets on every path.
-// (A missing assets/js/spotit.js once made showToast throw inside a catch block,
-// which skipped the restore line — see BUGS.md 2026-07-31.)
+// (If showToast is missing it would throw inside a catch block and skip the restore line.)
 function safeToast(type, msg) {
   try { showToast(type, msg); } catch (_) { console.warn('[toast]', type, msg); }
 }
 
 async function dismissAlerts() {
-  if (!confirm(`Dismiss all active alerts for room ${currentRoomId}? This will mark them as recovered.`)) return;
+  if (!(await spotitConfirm(`Every open alert in ${currentRoomId} is marked as recovered.`, { title: 'Dismiss all active alerts?', ok: 'Dismiss alerts', danger: true }))) return;
   const btn = document.getElementById('btnDismissAlerts');
   const restore = () => { if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fa-solid fa-bell-slash"></i> Dismiss Alerts'; } };
   if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Clearing...'; }
@@ -455,25 +446,6 @@ async function dismissAlerts() {
   }
 }
 
-async function resetSystemState() {
-  if (!confirm(`Are you sure you want to RESET system state for room ${currentRoomId}? This clears baseline images, ROIs, and detection logs.`)) return;
-  try {
-    const res = await spotitFetch('../auth/reset_system_state.php', { method: 'POST' });
-    if (res && res.success) {
-      const feedImg = document.getElementById('camFeedImg');
-      if (feedImg) feedImg.src = `../photos/ref_image.jpg?reset=${Date.now()}`;
-      const stBadge = document.getElementById('statStatusBadge');
-      if (stBadge) { stBadge.innerText = 'CALIBRATING'; stBadge.style.color = 'var(--warn)'; }
-      showToast('success', 'System state reset successfully!');
-      setTimeout(() => location.reload(), 800);
-    } else {
-      showToast('error', res?.message || 'Failed to reset system state');
-    }
-  } catch (err) {
-    showToast('error', 'Network error');
-  }
-}
-
 async function switchRoom(newRoomId) {
   try {
     const fd = new FormData();
@@ -485,37 +457,33 @@ async function switchRoom(newRoomId) {
   }
 }
 
-function openRoiEditor() {
-  window.location.href = `room-setup.php?room_id=${currentRoomId}`;
-}
-
-async function clearMovementSnapshots() {
-  if (!confirm("Delete all generated movement snapshot pictures from the uploads/snapshots directory? Critical system calibration and live feed images will be preserved.")) {
-    return;
-  }
-  try {
-    const res = await spotitFetch('../auth/clear_snapshots.php', { method: 'POST' });
-    if (res && res.success) {
-      showToast('success', res.message || 'Movement snapshots cleared!');
-    } else {
-      showToast('error', res ? res.message : 'Failed to clear snapshots.');
-    }
-  } catch (err) {
-    showToast('error', 'Error clearing snapshots.');
-  }
-}
-
 function toggleCamFullScreen() {
-  const box = document.getElementById('camVideoBox');
+  const box = document.getElementById('camDual');
   if (!box) return;
-  if (!document.fullscreenElement) {
-    box.requestFullscreen();
-  } else {
-    document.exitFullscreen();
-  }
+  if (!document.fullscreenElement) box.requestFullscreen(); else document.exitFullscreen();
+}
+
+// One camera tile on its own, full screen.
+function fullScreenFeed(id) {
+  const box = document.getElementById(id);
+  if (!box) return;
+  if (document.fullscreenElement === box) document.exitFullscreen(); else box.requestFullscreen();
+}
+
+// Two-camera rooms: both side by side, or one of them large. Display only —
+// both detectors keep running whatever is shown. Remembered per room.
+function setCamView(v) {
+  const wrap = document.getElementById('camDual');
+  if (!wrap || !wrap.classList.contains('is-dual')) return;
+  if (!['both', 'l', 'r'].includes(v)) v = 'both';
+  wrap.classList.remove('view-both', 'view-l', 'view-r');
+  wrap.classList.add('view-' + v);
+  const sel = document.getElementById('camViewSelect');
+  if (sel) sel.value = v;
+  try { localStorage.setItem('spotit_camview_' + currentRoomId, v); } catch (e) {}
 }
 </script>
-<script src="../assets/js/stream-viewer.js"></script>
+<script src="<?= spotit_asset('js/stream-viewer.js') ?>"></script>
 <script>
 // ── Detector health ─────────────────────────────────────────────────────────
 // main.py posts a heartbeat every 10s; the server calls it offline after 30s.
@@ -643,29 +611,73 @@ async function saveCategoryEditor() {
   }
 }
 
-async function switchPipelineMode(mode) {
-  const sel = document.getElementById('pipelineSelect');
-  const names = { classical: 'Classical OpenCV', gatekeeper: 'OpenCV + MobileNetV2', yolo: 'YOLO (experimental)' };
-  if (!confirm(`Switch the live detector to ${names[mode]}?\n\nConfirmation timers restart; the badge on the video shows the active mode.`)) {
-    location.reload();
-    return;
+
+// ── Room Event Log (both cameras, one history) ───────────────────────────────
+const CAM_COUNT = <?= (int)$camCount ?>;
+// Escapes text before it is put into the event list's HTML.
+function escapeHtml(v) {
+  return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+let roomLogs = [];
+const STATUS_TXT = { pending: 'Missing', potential: 'Potentially lost', confirmed_missing: 'Confirmed missing',
+                     recovered: 'Recovered', dismissed: 'Dismissed' };
+function renderEventLog() {
+  const box = document.getElementById('roomEventLogContainer');
+  if (!box) return;
+  const rows = roomLogs.slice(0, 5);
+  if (!rows.length) { box.innerHTML = '<div class="rm-log-empty">No events recorded for this room yet.</div>'; return; }
+  box.innerHTML = '<ul class="rm-recent-list">' + rows.map(l => {
+    const tone = l.status === 'confirmed_missing' || l.status === 'pending' ? 'alert' : l.status === 'potential' ? 'warn' : l.status === 'recovered' ? 'ok' : 'muted';
+    const cam = CAM_COUNT === 2
+      ? `<span class="rm-log-cam is-${+l.camera_no === 2 ? 'r' : 'l'}">${+l.camera_no === 2 ? 'CAM02 · RIGHT' : 'CAM01 · LEFT'}</span>`
+      : '<span class="rm-log-cam">CAM01</span>';
+    return `<li>${cam}<code>${escapeHtml(l.object_zone || l.object_type || '—')}</code>
+        <span class="rm-log-state tone-${tone}"><span class="dot"></span>${escapeHtml(STATUS_TXT[l.status] || l.status)}</span>
+        <time>${escapeHtml(l.detected_at)}</time></li>`;
+  }).join('') + '</ul>';
+}
+
+// ── Detector switch ─────────────────────────────────────────────────────────
+let detBusy = false;
+function paintDetSwitch(st) {
+  const box = document.getElementById('detSwitch'), lbl = document.getElementById('detSwitchState');
+  if (!box || !st) return;
+  if (!detBusy) box.checked = st.running;
+  box.disabled = detBusy || !st.can_launch;
+  box.closest('label').title = st.can_launch ? "Start or stop this room's detector" : 'Runs as a service on the lab PC';
+  const outside = (st.cameras || []).some(c => c.outside);
+  lbl.textContent = st.online ? (st.all_online ? 'Online' : 'Partly online') : (st.running ? 'Starting…' : 'Off');
+  if (outside) lbl.textContent += ' (outside)';
+  // One chip per camera tile: each camera runs its own detector.
+  (st.cameras || []).forEach(c => {
+    const chip = document.getElementById('detChip' + c.camera);
+    if (!chip) return;
+    const txt = { online: 'Detector on', starting: 'Starting…', offline: 'Detector off' }[c.state] || c.state;
+    chip.className = 'rm-det-chip is-' + c.state;
+    chip.textContent = txt + (c.state === 'online' && c.fps ? ' · ' + Number(c.fps).toFixed(1) + ' fps' : '');
+    chip.title = (c.outside ? 'Started outside the website. ' : '') + 'Detector for ' + (c.camera === 2 ? 'camera 2 (RIGHT)' : 'camera 1' + (CAM_COUNT === 2 ? ' (LEFT)' : ''));
+  });
+}
+async function refreshDetSwitch() {
+  const r = await spotitFetch('../auth/detector_process.php?room_id=' + encodeURIComponent(currentRoomId));
+  if (r && r.status) paintDetSwitch(r.status);
+}
+async function setRoomDetector(box) {
+  const want = box.checked;
+  if (!want && !(await spotitConfirm('The room is not watched until it is switched on again.', { title: `Stop the detector for ${currentRoomId}?`, ok: 'Stop detector', danger: true }))) { box.checked = true; return; }
+  if (want) {
+    const cams = <?= $camCount === 2 ? "'Both cameras (LEFT + RIGHT)'" : "'The camera'" ?>;
+    if (!(await spotitConfirm(`${cams} start${cams === 'Both cameras (LEFT + RIGHT)' ? '' : 's'} watching the room. The live video appears in about 10–30 seconds.`, { title: `Start the detector for ${currentRoomId}?`, ok: 'Start detector' }))) { box.checked = false; return; }
   }
-  sel.disabled = true;
-  let res = null;
-  try {
-    const r = await fetch('../auth/toggle_detection_mode.php', {
-      method: 'POST', headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-Token': window.SPOTIT_CSRF || '' },
-      body: new URLSearchParams({ pipeline: mode }),
-    });
-    res = await r.json().catch(() => null);
-  } catch (e) { /* handled below */ }
-  sel.disabled = false;
-  if (res && res.success) {
-    showToast('success', `${names[mode]} selected — the detector switches within about a second.`);
-  } else {
-    showToast('error', (res && res.message) || 'Could not change the detection mode.');
-    setTimeout(() => location.reload(), 1200);
-  }
+  detBusy = true; box.disabled = true;
+  document.getElementById('detSwitchState').textContent = want ? 'Starting…' : 'Stopping…';
+  const fd = new FormData();
+  fd.append('room_id', currentRoomId); fd.append('action', want ? 'start' : 'stop'); fd.append('csrf_token', window.SPOTIT_CSRF || '');
+  const r = await spotitFetch('../auth/detector_process.php', { method: 'POST', body: fd });
+  detBusy = false;
+  if (r && r.success) showToast('success', r.message); else showToast('error', (r && r.message) || 'Could not change the detector.');
+  if (r && r.status) paintDetSwitch(r.status); else { box.checked = !want; box.disabled = false; }
+  pollDetectorHealth();
 }
 
 async function pollDetectorHealth() {
@@ -683,7 +695,7 @@ async function pollDetectorHealth() {
     // shared reading of this health object — every page's badge agrees.
     const l = spotitConnectivityLabel(data && data.health);
     dot.style.background = l.color;
-    label.textContent = l.text;
+    label.textContent = l.text ? l.text.charAt(0) + l.text.slice(1).toLowerCase() : '';
     pill.style.opacity = '1';
     pill.title = l.title;
   } catch (e) {
@@ -697,8 +709,13 @@ document.addEventListener('DOMContentLoaded', () => {
   setInterval(pollRoomStatus, 2000);
   pollDetectorHealth();
   setInterval(pollDetectorHealth, 5000);
+  refreshDetSwitch();
+  setInterval(() => { if (!document.hidden && !detBusy) refreshDetSwitch(); }, 8000);
   loadRoomCategories();
+  try { setCamView(localStorage.getItem('spotit_camview_' + currentRoomId) || 'both'); } catch (e) {}
   initLiveFrameStream('camVideoBox', currentRoomId);
+  // Camera 2 runs its own detector, keyed "<ROOM>_CAM02" (same viewer, same states).
+  if (document.getElementById('camVideoBox2')) initLiveFrameStream('camVideoBox2', currentRoomId + '_CAM02');
 });
 
 // Stop polling while the tab is hidden. With a 2s interval and several staff
@@ -708,7 +725,7 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden) { pollRoomStatus(); pollDetectorHealth(); }
 });
 </script>
-<!-- Equipment category editor (admin). Display-only categories; ROI files untouched. -->
+<?php /* Equipment category editor (admin). Display-only categories; ROI files untouched. */ ?>
 <div class="modal-overlay" id="categoryModal" onclick="if(event.target===this)closeModal('categoryModal')">
   <div class="modal-box" style="max-width:720px;">
     <div class="modal-head">
@@ -720,10 +737,10 @@ document.addEventListener('visibilitychange', () => {
         Categories only change what the <b>Show:</b> dropdown hides on the video. Every registered item stays monitored.
         An ROI without an assignment follows the keywords (e.g. <code>pc, cpu, tower</code> matches <code>pc_unit3</code>).
       </p>
-      <div style="font-family:var(--font-display);font-size:.72rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--text-dim);margin-bottom:6px;">Categories</div>
+      <div style="font-family:var(--font-display);font-size:.72rem;font-weight:700;letter-spacing: .03em;text-transform:uppercase;color:var(--text-dim);margin-bottom:6px;">Categories</div>
       <div id="catEditorCats"></div>
       <button class="btn btn-sm" type="button" onclick="addCategoryRow()" style="margin:2px 0 16px;"><i class="fa-solid fa-plus"></i> Add category</button>
-      <div style="font-family:var(--font-display);font-size:.72rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--text-dim);margin-bottom:6px;">Saved ROIs in this room</div>
+      <div style="font-family:var(--font-display);font-size:.72rem;font-weight:700;letter-spacing: .03em;text-transform:uppercase;color:var(--text-dim);margin-bottom:6px;">Saved ROIs in this room</div>
       <table style="width:100%;border-collapse:collapse;">
         <thead><tr style="font-size:.7rem;color:var(--text-dim);text-align:left;"><th style="padding:4px 8px;">ROI label</th><th style="padding:4px 8px;">Category</th><th style="padding:4px 8px;">Source</th></tr></thead>
         <tbody id="catEditorRois"></tbody>

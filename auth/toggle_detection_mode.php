@@ -14,7 +14,7 @@ if (($_SESSION['user_role'] ?? '') !== 'admin' && ($_SESSION['user_role'] ?? '')
 
 spotit_require_csrf();
 
-$mode_file = __DIR__ . '/../detection_mode.json';
+$mode_file = __DIR__ . '/../data/detection_mode.json';
 $current   = [];
 if (file_exists($mode_file)) {
     $current = json_decode(file_get_contents($mode_file), true) ?? [];
@@ -64,7 +64,7 @@ if ($timer_mode && in_array($timer_mode, ['testing_speed', 'production_speed'], 
 // Detection pipeline: 'gatekeeper' (classical + MobileNetV2 presence gate) or
 // 'classical' (pre-ML baseline, template match only). main.py picks this up on
 // its existing mtime poll — no restart. See CLAUDE.md §3a and
-// md_files/AB_ACCURACY_PROTOCOL.md for what the comparison is meant to show.
+// docs/AB_ACCURACY_PROTOCOL.md for what the comparison is meant to show.
 if ($pipeline && in_array($pipeline, ['gatekeeper', 'classical', 'yolo'], true)) {
     $current['pipeline'] = $pipeline;
 }

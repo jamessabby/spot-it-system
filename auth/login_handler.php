@@ -18,8 +18,7 @@ $email    = strtolower(trim($_POST['email']    ?? ''));
 $password = trim($_POST['password'] ?? '');
 
 // ── 0. CSRF ──────────────────────────────────────────────────────────────────
-// Checked first, before any DB work. Until 2026-08-22 the token was emitted by
-// the form and validated by nobody. 'csrf_invalid' lets the page fetch a fresh
+// Checked first, before any DB work. 'csrf_invalid' lets the page fetch a fresh
 // token and retry rather than showing the user a dead end after their session
 // has simply expired in a background tab.
 if (!spotit_csrf_verify($_POST['csrf_token'] ?? null)) {
@@ -92,7 +91,7 @@ if (!$email || !$password) {
 
 // ── 4. Fetch user from auth DB ───────────────────────────────────────────────
 $stmt = $authPdo->prepare(
-    "SELECT id, full_name, email, password_hash, role, is_active, email_verified
+    "SELECT id, full_name, email, password_hash, role, is_active, account_status, email_verified
      FROM users WHERE email = ? LIMIT 1"
 );
 $stmt->execute([$email]);
@@ -120,7 +119,12 @@ if (!$user || empty($user['password_hash']) || !password_verify($password, $user
 
 // ── 6. Account active check ──────────────────────────────────────────────────
 if (!$user['is_active']) {
-    ms_json(['success' => false, 'message' => 'Your account is inactive. Contact an administrator.']);
+    // Status set in User Management (migration 21): say which, so the person knows what to do.
+    ms_json(['success' => false, 'message' => match ($user['account_status'] ?? '') {
+        'banned'   => 'This account has been suspended by an administrator.',
+        'archived' => 'This account is archived. Contact the lab administrator to restore it.',
+        default    => 'Your account is inactive. Contact an administrator.',
+    }]);
 }
 
 // ── 6b. Email verification check ─────────────────────────────────────────────
@@ -129,7 +133,7 @@ if (!$user['is_active']) {
 // would turn this into an account-enumeration oracle.
 //
 // Accounts that predate this feature were backfilled to verified by
-// migration_email_verification.sql, so nobody is locked out retroactively.
+// 08_email_verification.sql, so nobody is locked out retroactively.
 if (!$user['email_verified']) {
     ms_json([
         'success'  => false,
@@ -163,9 +167,9 @@ ms_set_session($sessionUser);
 // REAL DB role, not the normalized one, so audit history stays accurate.
 try {
     $monitorPdo->prepare(
-        "INSERT INTO monitoring_logs (event_type, event_message, logged_at)
-         VALUES ('user_login', ?, NOW())"
-    )->execute(["User login: {$user['email']} (role: {$user['role']})"]);
+        "INSERT INTO monitoring_logs (event_type, event_message, triggered_by, logged_at)
+         VALUES ('user_login', ?, ?, NOW())"
+    )->execute(["User login: {$user['email']} (role: {$user['role']})", (int)$user['id']]);
 } catch (Throwable $e) { /* non-critical */ }
 
 $redirect = match($sessionUser['role']) {

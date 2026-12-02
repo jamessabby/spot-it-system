@@ -3,9 +3,9 @@
 # Hostinger deploy has working configuration out of the box. Real credentials go
 # in env.local.php, which never leaves the machine it was written on.
 config/env.local.php
-.env
+deploy/docker/.env
 # Internal issue register — marked "keep private" (lab observations, incidents).
-md_files/MASTER_ISSUES.md
+docs/MASTER_ISSUES.md
 
 # ── Runtime state ─────────────────────────────────────────────────────────────
 # Detector control-plane scratch (command queue, heartbeats, viewer presence).
@@ -15,13 +15,19 @@ logs/
 
 # ── Generated media ───────────────────────────────────────────────────────────
 uploads/snapshots/
-photos/*.jpg
-photos/detection_metrics.csv
-photos/detection_metrics_v2.csv
-photos/live_roi_state.json
+data/baselines/*.jpg
+data/metrics/*.csv
+data/live_roi_state.json
+data/live_roi_state_*.json
 
 # ── Python ────────────────────────────────────────────────────────────────────
 __pycache__/
 *.pyc
 venv/
 .venv/
+uploads/avatars/*
+!uploads/avatars/.gitkeep
+
+# Lost & Found listing photos (user uploads, 2026-11-24); keep the deny rule
+uploads/listings/*
+!uploads/listings/.htaccess

@@ -6,15 +6,6 @@
  * POST endpoint called exclusively by the Python/OpenCV module.
  * Secured by SPOTIT_DETECTION_KEY.
  *
- * CONFIDENCE SCORING (new):
- *   Computes a composite 0–100 confidence score from three OpenCV signals:
- *     A) match_score     — template similarity (0.0–1.0, lower = more change)
- *     B) roi_change_pct  — % pixel area changed within ROI
- *     C) deviation       — absolute item count difference vs baseline
- *   Stores confidence_score, confidence_grade, confidence_factors, validation_status.
- *   AUTO-ACCEPTS (validation_status='auto_accepted') if confidence >= 85.
- *   FLAGS FOR REVIEW (validation_status='needs_review') if confidence < 30.
- *
  * Previous fixes retained: G1 duplicate suppression, G2 monitoring_logs.
  * MICROSERVICES: Writes to spotit_monitor_db only.
  */
@@ -114,17 +105,41 @@ if ($action === 'item_recovered') {
     if ($object_zone) {
         try {
             $monitorPdo = getMonitorDB();
+            $camNo = (int)($_POST['camera_no'] ?? 1) === 2 ? 2 : 1;
+            // The detector may send the frame of the item back in its zone
+            //. It becomes the event's Snapshot B ("item back"),
+            // replacing an earlier interaction frame. Same private file-name
+            // pattern as Snapshot B ({date}_{id}_b_*), so uploads/.htaccess
+            // keeps it behind auth/snapshot.php. No picture = old behaviour.
+            $open = $monitorPdo->prepare(
+                "SELECT detection_id FROM detections
+                  WHERE room_id = ? AND object_zone = ? AND camera_no = ? AND status IN ('pending', 'potential', 'confirmed_missing')
+                  ORDER BY detection_id DESC LIMIT 1"
+            );
+            $open->execute([$room_id, $object_zone, $camNo]);
+            $openId = (int)$open->fetchColumn();
+            $recoveredSnap = null;
+            if ($openId && !empty($_FILES['snapshot']['tmp_name']) && is_uploaded_file($_FILES['snapshot']['tmp_name'])) {
+                $ext = strtolower(pathinfo($_FILES['snapshot']['name'], PATHINFO_EXTENSION) ?: 'jpg');
+                if (!in_array($ext, ['jpg', 'jpeg', 'png'], true)) $ext = 'jpg';
+                $fn = date('Ymd_His') . '_' . $openId . '_b_' . uniqid() . '.' . $ext;
+                if (move_uploaded_file($_FILES['snapshot']['tmp_name'], SNAPSHOT_PATH . $fn)) $recoveredSnap = $fn;
+            }
             $stmt = $monitorPdo->prepare("
-                UPDATE detections 
-                SET status = 'recovered', updated_at = NOW() 
-                WHERE room_id = ? AND object_zone = ? AND status IN ('pending', 'potential', 'confirmed_missing')
+                UPDATE detections
+                SET status = 'recovered', updated_at = NOW(),
+                    snapshot_path_b = COALESCE(?, snapshot_path_b)
+                WHERE room_id = ? AND object_zone = ? AND camera_no = ? AND status IN ('pending', 'potential', 'confirmed_missing')
             ");
-            $stmt->execute([$room_id, $object_zone]);
+            $stmt->execute([$recoveredSnap, $room_id, $object_zone, $camNo]);
 
-            $monitorPdo->prepare(
-                "INSERT INTO monitoring_logs (room_id, event_type, event_message, triggered_by, logged_at)
-                 VALUES (?, 'item_recovered', ?, 0, NOW())"
-            )->execute([$room_id, "Item '{$object_zone}' automatically detected as physically restored on camera feed."]);
+            // Only when an open event was actually resolved (no log for a repeat report).
+            if ($stmt->rowCount() > 0) {
+                $monitorPdo->prepare(
+                    "INSERT INTO monitoring_logs (room_id, event_type, event_message, triggered_by, logged_at)
+                     VALUES (?, 'item_recovered', ?, 0, NOW())"
+                )->execute([$room_id, "Item '{$object_zone}' automatically detected as physically restored on camera feed."]);
+            }
         } catch (Throwable $e) {
             // Ignore DB errors
         }
@@ -144,6 +159,31 @@ if ($action === 'escalate_status') {
             $stmt->execute([$status, $detection_id]);
         } catch (Throwable $e) {
             // Ignore DB errors
+        }
+    }
+    echo json_encode(['success' => true]);
+    exit();
+}
+
+// Lights off / back on, per camera (main.py update_lights_state). Detection on
+// that camera is on hold while the light is off; this only records it.
+if ($action === 'lighting') {
+    $room_id = preg_match('/^[A-Z0-9_]{1,20}$/', $r = strtoupper(trim($_POST['room_id'] ?? ''))) ? $r : '';
+    $off     = ($_POST['state'] ?? '') === 'off';
+    $camNo   = (int)($_POST['camera_no'] ?? 1) === 2 ? 2 : 1;
+    $shift   = number_format((float)($_POST['shift'] ?? 0), 2);
+    if ($room_id !== '') {
+        try {
+            $side = $camNo === 2 ? 'camera 2 / RIGHT' : 'camera 1 / LEFT';
+            $msg  = $off
+                ? "Lights off or lighting changed on {$side} (shift {$shift}): detection on hold."
+                : "Lighting back to normal on {$side} (shift {$shift}): detection resumed.";
+            getMonitorDB()->prepare(
+                "INSERT INTO monitoring_logs (room_id, event_type, event_message, triggered_by, logged_at)
+                 VALUES (?, ?, ?, 0, NOW())"
+            )->execute([$room_id, $off ? 'lighting_changed' : 'lighting_restored', $msg]);
+        } catch (Throwable $e) {
+            // A log failure must never disturb the detector.
         }
     }
     echo json_encode(['success' => true]);
@@ -189,8 +229,9 @@ $object_type    = trim($_POST['object_type']     ?? '');
 $object_zone    = trim($_POST['object_zone']     ?? '');
 $baseline_count = (int)($_POST['baseline_count'] ?? 0);
 $live_count     = (int)($_POST['live_count']     ?? 0);
-$roi_change_pct = (float)($_POST['roi_change_pct'] ?? 0.0);
-$match_score    = isset($_POST['match_score']) ? (float)$_POST['match_score'] : null;
+// Which camera raised it (migration 14). Camera 1's detector does
+// not send this field at all, so its events are stored exactly as before (1).
+$camera_no      = (int)($_POST['camera_no'] ?? 1) === 2 ? 2 : 1;
 
 if (!$room_id || !$object_zone) {
     http_response_code(400);
@@ -198,84 +239,9 @@ if (!$room_id || !$object_zone) {
     exit();
 }
 
-// ══════════════════════════════════════════════════════════════════════════════
-// CONFIDENCE SCORE COMPUTATION
-// ══════════════════════════════════════════════════════════════════════════════
-//
-// Three independent OpenCV signals, each weighted:
-//
-//   Signal A — Template Match Score (weight: 50 pts)
-//     match_score is 0.0–1.0 where 1.0 = identical to baseline (nothing changed).
-//     Inverted: (1 - match_score) × 50
-//     If match_score=0.15 (very different): contributes 42.5 pts  ← high confidence
-//     If match_score=0.90 (very similar):  contributes  5.0 pts  ← low confidence
-//
-//   Signal B — ROI Pixel Change % (weight: 30 pts)
-//     roi_change_pct: % of ROI pixels that changed vs reference frame.
-//     Capped at 100%: (min(roi_change_pct, 100) / 100) × 30
-//     If roi_change_pct=80%: contributes 24.0 pts  ← high confidence
-//     If roi_change_pct=10%: contributes  3.0 pts  ← low confidence
-//
-//   Signal C — Count Deviation (weight: 20 pts, max 2 items)
-//     abs(live_count - baseline_count), capped at 2 items × 10 pts each.
-//     If deviation=-2: contributes 20 pts  ← maximum (clearly 2 items gone)
-//     If deviation=-1: contributes 10 pts
-//     If deviation= 0: contributes  0 pts  ← no count change (likely false alarm)
-//
-// Total: 0–100.  Grades: HIGH≥85, MEDIUM≥60, LOW≥30, NOISE<30
-//
-// Auto-accept threshold: confidence_score >= 85 → validation_status = 'auto_accepted'
-// Mandatory review flag: confidence_score <  30 → validation_status = 'needs_review'
-// Default:                                        validation_status = 'pending_review'
-
 $deviation = $live_count - $baseline_count;
-
-// Normalise inputs defensively
-$match_norm  = ($match_score !== null) ? max(0.0, min(1.0, $match_score))   : 0.5; // 0.5 if unknown
-$change_norm = max(0.0, min(100.0, $roi_change_pct));
-$dev_abs     = min(abs($deviation), 2); // cap at 2 items for weight purposes
-
-// Individual contributions
-$contrib_match  = round((1.0 - $match_norm) * 50.0, 2);   // 0–50
-$contrib_change = round(($change_norm / 100.0) * 30.0, 2); // 0–30
-$contrib_dev    = $dev_abs * 10;                            // 0, 10, or 20
-
-$confidence_score = (int)min(100, max(0, round($contrib_match + $contrib_change + $contrib_dev)));
-
-// Grade
-$confidence_grade = match(true) {
-    $confidence_score >= 85 => 'HIGH',
-    $confidence_score >= 60 => 'MEDIUM',
-    $confidence_score >= 30 => 'LOW',
-    default                 => 'NOISE',
-};
-
-// Validation status
-$validation_status = match(true) {
-    $confidence_score >= 85 => 'auto_accepted',
-    $confidence_score <  30 => 'needs_review',
-    default                 => 'pending_review',
-};
-
-// JSON breakdown for audit trail
-$confidence_factors = json_encode([
-    'signals' => [
-        'match_score'     => $match_score,
-        'roi_change_pct'  => $roi_change_pct,
-        'deviation'       => $deviation,
-    ],
-    'contributions' => [
-        'match_contrib'   => $contrib_match,
-        'change_contrib'  => $contrib_change,
-        'dev_contrib'     => $contrib_dev,
-    ],
-    'weights' => [
-        'match_weight'  => 50,
-        'change_weight' => 30,
-        'dev_weight'    => 20,
-    ],
-    'computed_at' => date('Y-m-d H:i:s'),
-]);
+// Every new detection waits for a person: staff verify it or mark it a false alarm.
+$validation_status = 'pending_review';
 
 // ── G1: Strict Duplicate suppression per object zone ──────────────────────────
 try {
@@ -284,14 +250,14 @@ try {
     // Recovered items are considered resolved and will create a new detection row when removed again.
     $existing = $monitorPdo->prepare(
         "SELECT detection_id, status FROM detections
-         WHERE room_id = ? AND object_zone = ?
+         WHERE room_id = ? AND object_zone = ? AND camera_no = ?
            AND (
              (status IN ('pending','potential','confirmed_missing') AND detected_at >= NOW() - INTERVAL 24 HOUR)
              OR (status = 'dismissed' AND detected_at >= NOW() - INTERVAL 15 MINUTE)
            )
          ORDER BY detection_id DESC LIMIT 1"
     );
-    $existing->execute([$room_id, $object_zone]);
+    $existing->execute([$room_id, $object_zone, $camera_no]);
     $dup = $existing->fetch();
 } catch (Throwable $e) {
     http_response_code(500);
@@ -305,7 +271,7 @@ try {
 // event on that ROI, so this was silently overwriting an earlier event's
 // evidence on disk the next time the same zone fired — the DB kept a detection
 // row pointing at a file that had since become a different event's pixels
-// (CLAUDE.md "Evidence caveat", 2026-11-12). Every upload now gets its own name;
+// (CLAUDE.md "Evidence caveat"). Every upload now gets its own name;
 // the name main.py sent is discarded after extension validation. main.py's own
 // local filenames (used for its progression-sequence file reuse, see
 // save_snapshot() / registered_seq_count) are untouched — this only changes the
@@ -327,18 +293,12 @@ try {
                status              = 'confirmed_missing',
                live_count          = ?,
                baseline_count      = ?,
-               roi_change_pct      = ?,
-               match_score         = ?,
                snapshot_path       = COALESCE(?, snapshot_path),
-               confidence_score    = ?,
-               confidence_grade    = ?,
-               confidence_factors  = ?,
                updated_at          = NOW()
              WHERE detection_id = ?"
         )->execute([
-            $live_count, $baseline_count, $roi_change_pct, $match_score,
+            $live_count, $baseline_count,
             $snapshot_path,
-            $confidence_score, $confidence_grade, $confidence_factors,
             $dup['detection_id'],
         ]);
         $detection_id = $dup['detection_id'];
@@ -347,31 +307,32 @@ try {
         // INSERT new
         $monitorPdo->prepare(
             "INSERT INTO detections
-               (room_id, object_type, object_zone, detected_at,
+               (room_id, object_type, object_zone, camera_no, detected_at,
                 snapshot_path, baseline_count, live_count,
-                roi_change_pct, match_score,
-                confidence_score, confidence_grade, confidence_factors,
                 validation_status, status)
-             VALUES (?, ?, ?, NOW(), ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')"
+             VALUES (?, ?, ?, ?, NOW(), ?, ?, ?, ?, 'pending')"
         )->execute([
-            $room_id, $object_type, $object_zone,
+            $room_id, $object_type, $object_zone, $camera_no,
             $snapshot_path, $baseline_count, $live_count,
-            $roi_change_pct, $match_score,
-            $confidence_score, $confidence_grade, $confidence_factors,
             $validation_status,
         ]);
         $detection_id = (int)$monitorPdo->lastInsertId();
         $action = 'inserted';
     }
 
-    $monitorPdo->prepare(
-        "INSERT INTO monitoring_logs
-           (room_id, event_type, event_message, triggered_by, logged_at)
-         VALUES (?, 'detection', ?, 0, NOW())"
-    )->execute([
-        $room_id,
-        "Detection #{$detection_id} [{$action}]: {$object_zone} deviation={$deviation} confidence={$confidence_score}% ({$confidence_grade})"
-    ]);
+    // One log line per real change: a new event, or an open one
+    // escalating to confirmed_missing. A repeated report of an item that is
+    // already confirmed missing updates the row but adds no identical log line.
+    if ($action === 'inserted' || ($dup['status'] ?? '') !== 'confirmed_missing') {
+        $monitorPdo->prepare(
+            "INSERT INTO monitoring_logs
+               (room_id, event_type, event_message, triggered_by, logged_at)
+             VALUES (?, 'detection', ?, 0, NOW())"
+        )->execute([
+            $room_id,
+            "Detection #{$detection_id} [{$action}]: {$object_zone}" . ($camera_no === 2 ? ' (camera 2 / RIGHT)' : '') . " deviation={$deviation}"
+        ]);
+    }
 
     // ── G3: Create in-app notification immediately for all admins and staff ──────
     if ($action === 'inserted') {
@@ -390,7 +351,7 @@ try {
             );
             
             $notifTitle = "New Deviation Detected — {$object_zone}";
-            $notifBody  = "Item in {$room_id} has been reported missing (Confidence: {$confidence_score}% {$confidence_grade}).";
+            $notifBody  = "Item in {$room_id} has been reported missing.";
             $notifType  = 'potential_lost';
             
             foreach ($targetUsers as $u) {
@@ -413,8 +374,6 @@ try {
         'action'            => $action,
         'detection_id'      => $detection_id,
         'deviation'         => $deviation,
-        'confidence_score'  => $confidence_score,
-        'confidence_grade'  => $confidence_grade,
         'validation_status' => $validation_status,
         'stage'             => ms_detection_stage(date('Y-m-d H:i:s')),
     ]);

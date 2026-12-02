@@ -20,10 +20,19 @@ if (!empty($_SESSION['user_id'])) {
 
 // Flash error from handler redirect
 $flash_error = $_GET['error'] ?? '';
+// Which Microsoft account was refused (set by auth/microsoft_callback.php, shown once).
+$rejectedEmail = (string)($_SESSION['ms_rejected_email'] ?? '');
+unset($_SESSION['ms_rejected_email']);
 $flash_msg   = match($flash_error) {
-    'invalid_domain'    => 'Only @dlsud.edu.ph accounts are allowed.',
+    'invalid_domain'    => $rejectedEmail !== ''
+        ? "You signed in to Microsoft as {$rejectedEmail}. Only @dlsud.edu.ph accounts are allowed. Choose your DLSU-D account and try again."
+        : 'Only @dlsud.edu.ph accounts are allowed.',
+    'oauth_network'     => 'Could not reach Microsoft to finish signing you in (slow or interrupted connection). Please try again.',
+    'oauth_expired'     => 'That Microsoft sign-in took too long or was started in another tab. Please click "Sign in with Microsoft" again.',
     'oauth_failed'      => 'Microsoft login failed. Please try again.',
     'account_inactive'  => 'Your account is inactive. Contact an administrator.',
+    'account_banned'    => 'This account has been suspended by an administrator.',
+    'account_archived'  => 'This account is archived. Contact the lab administrator to restore it.',
     'unauthorized'      => 'You do not have permission to access that page.',
     default             => '',
 };
@@ -33,253 +42,153 @@ $flash_msg   = match($flash_error) {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Sign In — S.P.O.T.-IT</title>
+  <title>Sign In | S.P.O.T.-IT</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Atkinson+Hyperlegible+Next:ital,wght@0,300..800;1,400&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet" />
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" />
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.6.0/css/all.min.css" />
-  <link rel="stylesheet" href="../assets/css/login.css" />
-  <link rel="stylesheet" href="../assets/css/skeleton.css" />
-  <link rel="stylesheet" href="../assets/css/onboarding.css" />
+  <link rel="stylesheet" href="<?= spotit_asset('css/layout/public-nav.css') ?>"/>
+  <link rel="stylesheet" href="<?= spotit_asset('css/pages/login.css') ?>" />
+  <link rel="stylesheet" href="<?= spotit_asset('css/components/skeleton.css') ?>" />
+  <link rel="stylesheet" href="<?= spotit_asset('css/components/onboarding.css') ?>" />
   <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
-  <script>
-    // Apply saved theme before paint to prevent flash
-    (function(){
-      const t = localStorage.getItem('spotit_theme') || 'light';
-      document.documentElement.setAttribute('data-theme', t);
-    })();
-  </script>
+  <link rel="stylesheet" href="<?= spotit_asset('css/pages/auth.css') ?>"/>
+<link rel="icon" href="../assets/images/brand/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="../assets/images/brand/apple-touch-icon.png">
 </head>
-<body data-skeleton="form">
-<script src="../assets/js/skeleton.js"></script>
+<body data-skeleton="none">
+<?php $pub_nav_active = 'login'; include __DIR__ . '/partials/public-nav.php'; ?>
+<script src="<?= spotit_asset('js/skeleton.js') ?>"></script>
 
-<div class="page-wrap">
+<main class="au-split">
 
-  <!-- ══════════ LEFT PANEL ══════════ -->
-  <aside class="left-panel">
-    <div>
-      <a href="../index.php" class="brand-link">
-        <div class="brand-icon">S</div>
-        <span class="brand-name">S.P.O.T<span>.-IT</span></span>
+  <?php /* ══════════ FORM SIDE ══════════ */ ?>
+  <section class="au-form-side">
+    <div class="au-dots"></div>
+    <span class="au-orb au-orb-1"></span><span class="au-orb au-orb-2"></span>
+    <span class="au-corner au-corner-tr"></span><span class="au-corner au-corner-bl"></span>
+
+    <div class="au-card">
+      <div class="au-badge"><span class="au-badge-dot"></span> DLSU-D secure portal</div>
+      <h1 class="au-title">Welcome back!</h1>
+      <p class="au-sub">Sign in with your DLSU-D account to continue.</p>
+
+      <?php if ($flash_msg): ?>
+      <div class="domain-warning show" style="margin-bottom:1rem;">
+        <i class="fa-solid fa-circle-exclamation"></i>
+        <span><?= htmlspecialchars($flash_msg) ?></span>
+      </div>
+      <?php endif; ?>
+
+      <?php /* PRIMARY: Microsoft OAuth (CLAUDE.md §2 rule 3) */ ?>
+      <a href="../auth/microsoft_login.php" class="btn-microsoft">
+        <div class="ms-logo"><span></span><span></span><span></span><span></span></div>
+        <div class="ms-meta">
+          <span class="ms-main">Continue with Microsoft</span>
+          <span class="ms-sub">@dlsud.edu.ph accounts only</span>
+        </div>
       </a>
 
-      <div class="panel-body">
-        <div class="panel-eyebrow">Secure Access</div>
-        <h2 class="panel-headline">Campus<br />intelligence,<br />on demand.</h2>
-        <p class="panel-sub">
-          Sign in to access the S.P.O.T.-IT monitoring dashboard —
-          live room status, deviation alerts, and the full detection
-          event log for CEAT laboratory rooms.
-        </p>
+      <div class="au-divider">or sign in with email</div>
 
-        <!-- Live CCTV mini widget -->
-        <div class="cctv-widget">
-          <div class="cctv-header">
-            <div class="cctv-live">
-              <div class="cctv-rec"></div>
-              LIVE · CEAT MLH
-            </div>
-            <div class="cctv-time" id="liveTime">--:--:--</div>
-          </div>
-          <div class="cctv-grid">
-            <!-- Feed 1 — normal -->
-            <div class="cctv-feed">
-              <div class="feed-scan"></div>
-              <svg width="100%" height="100%" viewBox="0 0 80 60" preserveAspectRatio="none" style="position:absolute;inset:0;opacity:.5">
-                <rect x="5" y="8"  width="30" height="18" rx="2" fill="rgba(255,255,255,.06)"/>
-                <rect x="45" y="8"  width="30" height="18" rx="2" fill="rgba(255,255,255,.06)"/>
-                <rect x="5" y="34" width="30" height="18" rx="2" fill="rgba(255,255,255,.06)"/>
-                <rect x="45" y="34" width="30" height="18" rx="2" fill="rgba(255,255,255,.06)"/>
-              </svg>
-              <div class="feed-ok" style="left:6%;top:13%;width:37%;height:30%;"></div>
-              <div class="feed-ok" style="left:56%;top:13%;width:37%;height:30%;"></div>
-              <div class="feed-ok" style="left:6%;top:57%;width:37%;height:30%;"></div>
-              <div class="feed-ok" style="left:56%;top:57%;width:37%;height:30%;"></div>
-              <div class="feed-label">MLH 304 · NORMAL</div>
-            </div>
-            <!-- Feed 2 — deviation alert -->
-            <div class="cctv-feed">
-              <div class="feed-scan"></div>
-              <svg width="100%" height="100%" viewBox="0 0 80 60" preserveAspectRatio="none" style="position:absolute;inset:0;opacity:.5">
-                <rect x="5" y="8"  width="30" height="18" rx="2" fill="rgba(255,255,255,.06)"/>
-                <rect x="45" y="8"  width="30" height="18" rx="2" fill="rgba(255,255,255,.06)"/>
-                <rect x="5" y="34" width="30" height="18" rx="2" fill="rgba(255,255,255,.06)"/>
-              </svg>
-              <div class="feed-ok"  style="left:6%;top:13%;width:37%;height:30%;"></div>
-              <div class="feed-ok"  style="left:56%;top:13%;width:37%;height:30%;"></div>
-              <div class="feed-ok"  style="left:6%;top:57%;width:37%;height:30%;"></div>
-              <div class="feed-err" style="left:56%;top:57%;width:37%;height:30%;"></div>
-              <div class="feed-label">MLH 306 · ⚠ DEVIATED</div>
-            </div>
-          </div>
-          <div class="status-chips">
-            <div class="chip chip-ok">7 NORMAL</div>
-            <div class="chip chip-alert">1 DEVIATING</div>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div class="panel-footer">
-      &copy; 2026 S.P.O.T.-IT — BS Computer Engineering Thesis<br />
-      De La Salle University – Dasmariñas · Authorized use only.
-    </div>
-  </aside>
-
-  <!-- ══════════ RIGHT PANEL (FORM) ══════════ -->
-  <main class="right-panel">
-    <button class="theme-btn" onclick="toggleTheme()" aria-label="Toggle theme">
-      <i class="fa-solid fa-circle-half-stroke"></i>
-    </button>
-
-    <div class="form-container">
-      <div class="form-header">
-        <div class="form-eyebrow"><span class="dot"></span> Secure Login</div>
-        <h1 class="form-title">Welcome back.</h1>
-        <p class="form-subtitle">Sign in with your DLSU-D Microsoft account to continue.</p>
+      <div class="domain-warning" id="domainWarning">
+        <i class="fa-solid fa-circle-exclamation"></i>
+        <span>Only <strong>@dlsud.edu.ph</strong> addresses are accepted.</span>
       </div>
 
-      <div class="form-card">
-
-        <?php if ($flash_msg): ?>
-        <!-- Server-side flash error (from redirect) -->
-        <div class="domain-warning show" style="margin-bottom:1rem;">
-          <i class="fa-solid fa-circle-exclamation"></i>
-          <span><?= htmlspecialchars($flash_msg) ?></span>
+      <div class="cooldown-banner" id="cooldownBanner">
+        <i class="fa-solid fa-clock cooldown-icon"></i>
+        <div>
+          <div class="cooldown-title" id="cooldownTitle">Too many attempts</div>
+          <div class="cooldown-sub" id="cooldownSub">Please wait before trying again.</div>
+          <div class="cooldown-timer" id="cooldownTimer"></div>
         </div>
-        <?php endif; ?>
+      </div>
 
-        <!-- ── PRIMARY: Microsoft OAuth ── -->
-        <a href="../auth/microsoft_login.php" class="btn-microsoft">
-          <div class="ms-logo">
-            <span></span><span></span><span></span><span></span>
-          </div>
-          <div class="ms-meta">
-            <span class="ms-main">Continue with Microsoft</span>
-            <span class="ms-sub">@dlsud.edu.ph accounts only</span>
-          </div>
-        </a>
+      <div class="attempt-dots" id="attemptDots" style="display:none;">
+        <?php for($i=1;$i<=5;$i++): ?>
+        <div class="attempt-dot" id="dot<?= $i ?>"></div>
+        <?php endfor; ?>
+      </div>
 
-        <div class="or-divider">
-          <span class="or-text">or sign in with email</span>
-        </div>
+      <form id="loginForm" novalidate>
+        <input type="hidden" name="csrf_token" id="csrfToken" value="<?= htmlspecialchars(spotit_csrf_token(), ENT_QUOTES, 'UTF-8') ?>" />
 
-        <!-- ── Domain warning ── -->
-        <div class="domain-warning" id="domainWarning">
-          <i class="fa-solid fa-circle-exclamation"></i>
-          <span>Only <strong>@dlsud.edu.ph</strong> addresses are accepted.</span>
-        </div>
-
-        <!-- ── Rate-limit / lockout banner ── -->
-        <div class="cooldown-banner" id="cooldownBanner">
-          <i class="fa-solid fa-clock cooldown-icon"></i>
-          <div>
-            <div class="cooldown-title" id="cooldownTitle">Too many attempts</div>
-            <div class="cooldown-sub" id="cooldownSub">Please wait before trying again.</div>
-            <div class="cooldown-timer" id="cooldownTimer"></div>
+        <div class="au-field">
+          <label for="email">Email address</label>
+          <input type="email" id="email" name="email" class="au-input"
+                 placeholder="yourname@dlsud.edu.ph" autocomplete="email"
+                 oninput="onEmailInput(this)" />
+          <div class="field-error" id="emailError">
+            <i class="fa-solid fa-circle-exclamation"></i>
+            <span id="emailErrorMsg">Enter your @dlsud.edu.ph email.</span>
           </div>
         </div>
 
-        <!-- ── Attempt tracker dots ── -->
-        <div class="attempt-dots" id="attemptDots" style="display:none;">
-          <?php for($i=1;$i<=5;$i++): ?>
-          <div class="attempt-dot" id="dot<?= $i ?>"></div>
-          <?php endfor; ?>
-        </div>
-
-        <!-- ── Manual email/password form ── -->
-        <form id="loginForm" novalidate>
-          <!-- CSRF token. Session-backed and actually validated by
-               login_handler.php since 2026-08-22 (config/security.php). -->
-          <input type="hidden" name="csrf_token" id="csrfToken" value="<?= htmlspecialchars(spotit_csrf_token(), ENT_QUOTES, 'UTF-8') ?>" />
-
-          <!-- Email -->
-          <div class="form-group">
-            <label class="form-label" for="email">University Email</label>
-            <div class="input-wrap">
-              <i class="fa-solid fa-envelope input-icon"></i>
-              <input type="email" id="email" name="email" class="form-control"
-                     placeholder="yourname@dlsud.edu.ph"
-                     autocomplete="email"
-                     oninput="onEmailInput(this)" />
-              <div class="domain-badge" id="domainBadge">@dlsud.edu.ph</div>
-            </div>
-            <div class="field-error" id="emailError">
-              <i class="fa-solid fa-circle-exclamation"></i>
-              <span id="emailErrorMsg">Enter your @dlsud.edu.ph email.</span>
-            </div>
+        <div class="au-field">
+          <div class="au-field-meta">
+            <label for="password">Password</label>
+            <a href="forgot-password.php" class="au-forgot">Forgot password?</a>
           </div>
-
-          <!-- Password -->
-          <div class="form-group">
-            <label class="form-label" for="password">Password</label>
-            <div class="input-wrap">
-              <i class="fa-solid fa-lock input-icon"></i>
-              <input type="password" id="password" name="password" class="form-control"
-                     placeholder="••••••••••" autocomplete="current-password"
-                     oninput="updateSubmit()" />
-              <button type="button" class="btn-pw" onclick="togglePw()" aria-label="Show/hide password">
-                <i class="fa-regular fa-eye" id="pwEye"></i>
-              </button>
-            </div>
-            <div class="field-error" id="pwError">
-              <i class="fa-solid fa-circle-exclamation"></i>
-              <span>Password is required.</span>
-            </div>
-          </div>
-
-          <!-- Options row -->
-          <div class="form-options">
-            <label class="remember-label">
-              <input type="checkbox" id="rememberMe" name="remember" />
-              Remember me
-            </label>
-            <a href="forgot-password.php" class="forgot-link">Forgot password?</a>
-          </div>
-
-          <!-- Shown only after login is refused for an unconfirmed address. -->
-          <div id="resendVerifyBox" style="display:none;margin-bottom:1rem;padding:12px 14px;
-               border:1px solid rgba(183,121,31,.35);background:rgba(183,121,31,.07);
-               border-radius:var(--radius-sm);font-size:.78rem;line-height:1.6;color:var(--text-muted);">
-            <i class="fa-solid fa-envelope-circle-check" style="color:#b7791f;"></i>
-            Your email address is not confirmed yet.
-            <button type="button" id="resendVerifyBtn" onclick="resendVerification()"
-                    style="background:none;border:none;padding:0;margin-left:2px;
-                           color:var(--green-main);font-weight:700;cursor:pointer;font-size:.78rem;">
-              Resend confirmation
+          <div class="au-input-wrap">
+            <input type="password" id="password" name="password" class="au-input"
+                   placeholder="Enter your password" autocomplete="current-password"
+                   oninput="updateSubmit()" />
+            <button type="button" class="au-eye" onclick="togglePw()" aria-label="Show/hide password">
+              <i class="fa-regular fa-eye" id="pwEye"></i>
             </button>
           </div>
+          <div class="field-error" id="pwError">
+            <i class="fa-solid fa-circle-exclamation"></i>
+            <span>Password is required.</span>
+          </div>
+        </div>
 
-          <!-- Cloudflare Turnstile -->
-          <div class="cf-turnstile" data-sitekey="<?= htmlspecialchars(CF_TURNSTILE_SITE_KEY, ENT_QUOTES, 'UTF-8') ?>" data-theme="light"></div>
+        <label class="au-remember">
+          <input type="checkbox" id="rememberMe" name="remember" /> Remember me
+        </label>
 
-          <!-- Submit -->
-          <button type="submit" class="btn-submit" id="submitBtn" disabled>
-            <span class="btn-label">
-              <i class="fa-solid fa-arrow-right-to-bracket"></i> Sign In
-            </span>
-            <div class="btn-spinner"></div>
+        <?php /* Shown only after login is refused for an unconfirmed address. */ ?>
+        <div id="resendVerifyBox" style="display:none;margin-bottom:1rem;padding:12px 14px;
+             border:1px solid rgba(183,121,31,.35);background:rgba(183,121,31,.07);
+             border-radius:10px;font-size:.8rem;line-height:1.6;color:var(--text-muted);">
+          <i class="fa-solid fa-envelope-circle-check" style="color:#b7791f;"></i>
+          Your email address is not confirmed yet.
+          <button type="button" id="resendVerifyBtn" onclick="resendVerification()"
+                  style="background:none;border:none;padding:0;margin-left:2px;
+                         color:var(--green-main);font-weight:700;cursor:pointer;font-size:.8rem;">
+            Resend confirmation
           </button>
-        </form>
+        </div>
 
-        <p class="register-prompt">
-          Don't have an account? <a href="signup.php">Create one here</a>
-        </p>
+        <div class="cf-turnstile" data-sitekey="<?= htmlspecialchars(CF_TURNSTILE_SITE_KEY, ENT_QUOTES, 'UTF-8') ?>" data-theme="light"></div>
 
-      </div><!-- /form-card -->
+        <button type="submit" class="au-btn" id="submitBtn" disabled>
+          <span class="btn-label">Sign in</span>
+          <div class="btn-spinner"></div>
+        </button>
+      </form>
 
-      <div class="security-note">
-        <i class="fa-solid fa-lock" style="font-size:.6rem;"></i>
-        Secured with Microsoft OAuth 2.0 · DLSU-D accounts only
-      </div>
+      <p class="au-cta">Don't have an account? <a href="signup.php">Sign up</a></p>
+    </div>
+  </section>
 
-    </div><!-- /form-container -->
-  </main>
+  <?php /* ══════════ PHOTO SIDE ══════════ */ ?>
+  <aside class="au-photo-side" aria-hidden="true">
+    <img src="../assets/images/backgrounds/auth-lab.jpg" alt="" onerror="this.style.display='none'">
+    <div class="au-caption">
+      <div class="au-caption-tag">De La Salle University &ndash; Dasmari&ntilde;as</div>
+      <h3>Every lab item,<br>accounted for.</h3>
+      <p>CCTV item monitoring and lost &amp; found for CEAT laboratories.</p>
+    </div>
+    <div class="au-watermark"><img src="../assets/images/brand/logo-mark.png" alt=""></div>
+  </aside>
+</main>
 
-</div><!-- /page-wrap -->
+<?php include __DIR__ . '/partials/public-footer.php'; ?>
 
-<!-- Toast container -->
+<?php /* Toast container */ ?>
 <div class="toast-stack" id="toastStack"></div>
 
 <script>
@@ -294,50 +203,25 @@ let cooldownActive = false;
 let cooldownSecs   = 0;
 let cooldownTimer  = null;
 
-/* ── Theme ── */
-function toggleTheme() {
-  const html = document.documentElement;
-  const next = html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
-  html.setAttribute('data-theme', next);
-  localStorage.setItem('spotit_theme', next);
-}
-// Apply on load
-document.documentElement.setAttribute(
-  'data-theme', localStorage.getItem('spotit_theme') || 'light'
-);
 
 /* ── Live clock ── */
 function tick() {
   const el = document.getElementById('liveTime');
-  if (el) el.textContent = new Date().toLocaleTimeString('en-GB', { hour12: false });
+  if (el) el.textContent = new Date().toLocaleTimeString('en-GB', { hour12: false, timeZone: 'Asia/Manila' });
 }
 setInterval(tick, 1000); tick();
 
 /* ── Email domain check ── */
 function onEmailInput(input) {
   const val = input.value.trim().toLowerCase();
-  const badge   = document.getElementById('domainBadge');
   const warning = document.getElementById('domainWarning');
-  const errEl   = document.getElementById('emailError');
-
   input.classList.remove('invalid');
-  errEl.classList.remove('show');
+  document.getElementById('emailError').classList.remove('show');
   warning.classList.remove('show');
-
-  if (!val) { badge.classList.remove('valid'); badge.textContent = '@dlsud.edu.ph'; updateSubmit(); return; }
-
-  if (val.includes('@')) {
-    const domain = '@' + val.split('@').slice(1).join('@');
-    if (domain === ALLOWED_DOMAIN) {
-      badge.classList.add('valid'); badge.textContent = '✓ DLSU-D';
-    } else if (val.split('@')[1]) {
-      badge.classList.remove('valid'); badge.textContent = '✗ Invalid';
-      warning.classList.add('show'); input.classList.add('invalid');
-    } else {
-      badge.classList.remove('valid'); badge.textContent = '@dlsud.edu.ph';
-    }
-  } else {
-    badge.classList.remove('valid'); badge.textContent = '@dlsud.edu.ph';
+  // Warn only once a full domain has been typed and it is not DLSU-D's.
+  const domain = val.includes('@') ? val.split('@').slice(1).join('@') : '';
+  if (domain && domain.includes('.') && !ALLOWED_DOMAIN.startsWith('@' + domain)) {
+    warning.classList.add('show'); input.classList.add('invalid');
   }
   updateSubmit();
 }
@@ -580,6 +464,8 @@ function showToast(type, msg) {
     } else {
       showToast('success', 'Account created. Check your DLSU-D email for the confirmation link.');
     }
+  } else if (q.get('closed') === '1') {
+    showToast('success', 'Your account is closed. An admin can reopen it if you change your mind.');
   } else if (q.get('error') === 'login_required') {
     showToast('error', 'Please sign in to continue.');
   }

@@ -28,9 +28,9 @@ $limit = min((int) ($_GET['limit'] ?? 50), 200);
 
 try {
     $stmt = $lfPdo->prepare(
-        "SELECT sl.surrender_id, sl.recovery_id, sl.surrendered_by, sl.item_description,
+        "SELECT sl.surrender_id, sl.recovery_id, sl.surrendered_by, sl.surrenderer_id, sl.item_description,
                 sl.room_id, sl.staff_accepted_by, sl.surrendered_at, sl.source,
-                ri.found_location, ri.status, ri.notes
+                ri.item_type, ri.found_location, ri.status, ri.notes
          FROM surrender_logs sl
          LEFT JOIN recovered_items ri ON ri.recovery_id = sl.recovery_id
          ORDER BY sl.surrendered_at DESC
@@ -67,6 +67,10 @@ try {
             'surrender_id'   => (int) $r['surrender_id'],
             'recovery_id'    => (int) $r['recovery_id'],
             'surrendered_by' => $r['surrendered_by'],
+            'surrenderer_id' => $r['surrenderer_id'] ?? null,
+            'source'         => $r['source'] ?? null,
+            'item_name'      => $r['item_type'] ?? null,
+            'room_id'        => ($r['room_id'] ?? '') === 'SURRENDER' ? null : ($r['room_id'] ?? null),
             'item_description' => $r['item_description'],
             'found_location' => $r['found_location'],
             'condition'      => $condition,

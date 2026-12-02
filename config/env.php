@@ -48,8 +48,14 @@ if (!function_exists('spotit_env')) {
 //            The MJPEG proxy and direct ffmpeg capture are available.
 // 'remote' — web app hosted, main.py on a mini-PC in the lab. The camera is
 //            unreachable from here, so all camera work is done by the detector
-//            and delivered over HTTP. See md_files/DEPLOYMENT_GUIDE.md.
+//            and delivered over HTTP. See docs/DEPLOYMENT_GUIDE.md.
 define('SPOTIT_DEPLOY', spotit_env('SPOTIT_DEPLOY', 'local') === 'remote' ? 'remote' : 'local');
+
+// Detector "low visibility" rule (main.py SPOTIT_LOW_VIS) for detectors the website starts.
+// '0' = every zone is monitored, including far / small ones the detector would otherwise
+// grey out; '1' = grey them out. Off during the MLH304 field tests (Sab, 2026-12-01) to see
+// how far rows really behave.
+define('SPOTIT_DETECTOR_LOW_VIS', spotit_env('SPOTIT_DETECTOR_LOW_VIS', '0') === '1' ? '1' : '0');
 define('IS_REMOTE_DEPLOY', SPOTIT_DEPLOY === 'remote');
 
 // ── Site Config ──────────────────────────────────────────────────────────────
@@ -118,9 +124,7 @@ define('TIMER_CONFIRMED_MIN',  60);  // minutes → "Confirmed Missing"
 
 // ── Sandbox / DESK camera ─────────────────────────────────────────────────────
 // The DESK sandbox camera has no row in spotit_monitor_db.rooms to read from, so
-// its address used to be hardcoded in four separate PHP files and three Python
-// spots. A DHCP lease change (or a factory reset) then broke the system in
-// several places at once, each with a different symptom. Defined once here.
+// its address is defined once here (a DHCP change then needs one edit, not many).
 //
 // Production rooms do NOT use these — they read camera_ip / camera_user /
 // camera_pass from the rooms table via auth/get_room_camera.php.
@@ -169,8 +173,7 @@ define('SPOTIT_DETECTION_KEY', spotit_env('SPOTIT_DETECTION_KEY', 'CHANGE_ME_DET
 define('SPOTIT_CRON_KEY',      spotit_env('SPOTIT_CRON_KEY',      'CHANGE_ME_CRON_KEY'));
 
 // ── Mail ──────────────────────────────────────────────────────────────────────
-// Until 2026-08-22 these constants were read by NO code at all — the whole mail
-// subsystem was six unused define()s. They are live now; see config/mailer.php.
+// Read by config/mailer.php.
 //
 // MAIL_DRIVER decides how mail leaves (or doesn't):
 //   'log'    — default. Writes to logs/mail/ instead of sending. Keeps the
@@ -229,3 +232,64 @@ define('DETECTOR_OFFLINE_SEC', 30);
 // claim this old is not "current" even though the detector has not formally
 // gone offline yet. See detector_feed_state() in auth/detector_state.php.
 define('DETECTOR_STALE_SEC', 15);
+
+// ── Asset URLs with a version stamp ───────────────────────────────────────────
+// '../assets/css/x.css?v=<file mtime>'. Browsers keep CSS/JS for a long time, so
+// without this a visitor can get a NEW page with an OLD stylesheet/script (the
+// sign-up step slider rendered as a bare list for exactly that reason).
+if (!function_exists('spotit_asset')) {
+    function spotit_asset(string $rel): string
+    {
+        $file = __DIR__ . '/../assets/' . $rel;
+        return '../assets/' . $rel . (is_file($file) ? '?v=' . spotit_asset_mtime($file) : '');
+    }
+
+    /**
+     * Newest change time of a file and, for CSS, of every file it @imports
+     * . dashboard.css only @imports variables/shell/components.css,
+     * so versioning it by its own mtime let browsers keep a stale components.css
+     * (the new confirm dialog rendered unstyled). Imports are followed recursively.
+     */
+    function spotit_asset_mtime(string $file, int $depth = 0): int
+    {
+        $t = (int)@filemtime($file);
+        if ($depth < 4 && str_ends_with($file, '.css')) {
+            $css = (string)@file_get_contents($file);
+            if (preg_match_all('/@import\s+(?:url\()?\s*[\'"]?([^\'")\s;]+)/i', $css, $m)) {
+                foreach ($m[1] as $imp) {
+                    if (preg_match('#^(https?:)?//#i', $imp)) continue;   // external (fonts etc.)
+                    $sub = dirname($file) . '/' . $imp;
+                    if (is_file($sub)) $t = max($t, spotit_asset_mtime($sub, $depth + 1));
+                }
+            }
+        }
+        return $t;
+    }
+}
+
+// ── Revoked sessions (User Management) ──────────────────────────
+// An admin who archives, bans or deletes an account adds its id to
+// runtime/revoked_users.json; restoring removes it. A signed-in user on that
+// list is signed out on their next request, page or API, instead of keeping a
+// working session until it expires. One small file read, no database query.
+if (!function_exists('spotit_revoked_users')) {
+    function spotit_revoked_users(): array
+    {
+        $f = RUNTIME_PATH . 'revoked_users.json';
+        $ids = is_file($f) ? json_decode((string)@file_get_contents($f), true) : [];
+        return is_array($ids) ? array_map('intval', $ids) : [];
+    }
+    /** Add ($revoked = true) or remove a user id from the revoked list. */
+    function spotit_set_revoked(int $userId, bool $revoked): void
+    {
+        $ids = array_values(array_diff(spotit_revoked_users(), [$userId]));
+        if ($revoked) $ids[] = $userId;
+        if (!is_dir(RUNTIME_PATH)) @mkdir(RUNTIME_PATH, 0775, true);
+        @file_put_contents(RUNTIME_PATH . 'revoked_users.json', json_encode($ids), LOCK_EX);
+    }
+}
+if (session_status() === PHP_SESSION_ACTIVE && !empty($_SESSION['user_id'])
+    && in_array((int)$_SESSION['user_id'], spotit_revoked_users(), true)) {
+    $_SESSION = [];
+    session_regenerate_id(true);
+}

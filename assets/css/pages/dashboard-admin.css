@@ -1,0 +1,180 @@
+@import url('../variables.css');
+
+/* =============================================================
+   S.P.O.T.-IT — Admin Overview (pages/dashboard-admin.php)
+   Page-specific (.adm-*) so the shared dashboard.css rules used by other
+   pages (.card, .stat-card, .room-list ...) are untouched.
+   Colours follow the Alerts rules: red = open alerts, orange = a fault or a
+   pause, grey = detector off / idle, green = running smoothly.
+   CAM01 / LEFT = yellow, CAM02 / RIGHT = red.
+   ============================================================= */
+.adm { max-width: 1600px; container-type: inline-size; container-name: adm; }
+.adm .btn { font-family: var(--font-body); }
+.adm .btn-sm { font-size: .78rem; padding: 6px 12px; }
+.adm-review { font-size: .86rem !important; padding: 9px 16px !important; }
+.adm .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; display: inline-block; flex: none; }
+.tone-ok    { --tone: var(--ok); }
+.tone-warn  { --tone: var(--warn); }
+.tone-alert { --tone: var(--alert); }
+.tone-muted { --tone: var(--text-dim); }
+.tone-info  { --tone: var(--info); }
+
+/* ── Four figures: one strip, divided cells, colour only when it matters ── */
+.adm-kpis {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 20px;
+  background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden;
+}
+.adm-kpi {
+  display: flex; flex-direction: column; gap: 4px; padding: 16px 20px 15px; min-width: 0;
+  color: inherit; text-decoration: none; transition: background var(--transition);
+}
+.adm-kpi + .adm-kpi { border-left: 1px solid var(--border); }
+.adm-kpi:hover { color: inherit; background: var(--bg-base); }
+.adm-kpi:focus-visible { outline: 3px solid var(--border-focus); outline-offset: -3px; }
+.adm-kpi-label { font-size: .72rem; font-weight: 700; color: var(--text-dim); text-transform: uppercase; letter-spacing: var(--tracking-label); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.adm-kpi b { font-family: var(--font-heading); font-size: 2rem; font-weight: 600; line-height: 1.05; color: var(--text-primary); }
+.adm-kpi small { font-size: .78rem; color: var(--text-dim); }
+.adm-kpi.is-hot b  { color: var(--alert); }
+.adm-kpi.is-hot    { box-shadow: inset 0 3px 0 var(--alert); }
+.adm-kpi.is-warn b { color: #b45309; }
+.adm-kpi.is-warn   { box-shadow: inset 0 3px 0 var(--warn); }
+
+/* ── Panels ───────────────────────────────────────────────── */
+.adm-main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 360px); gap: 18px; align-items: start; margin-bottom: 18px; }
+.adm-panel { background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; }
+.adm-panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 14px 18px 12px; border-bottom: 1px solid var(--border); }
+.adm-panel-head h2 { font-family: var(--font-heading); font-size: 1.08rem; font-weight: 600; margin: 0; color: var(--text-primary); }
+.adm-panel-head a { font-size: .82rem; font-weight: 700; color: var(--green-main); text-decoration: none; white-space: nowrap; }
+.adm-panel-head a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.adm-panel-head a i { font-size: .7rem; }
+.adm-empty { padding: 22px 18px; font-size: .88rem; color: var(--text-dim); text-align: center; }
+.adm-empty i { color: var(--ok); margin-right: 4px; }
+.adm-empty a { color: var(--green-main); font-weight: 700; }
+
+/* ── Room monitoring overview ─────────────────────────────── */
+.adm-room-list { list-style: none; margin: 0; padding: 0; }
+.adm-room {
+  display: grid; grid-template-columns: minmax(130px, 1fr) minmax(190px, 1.35fr) minmax(110px, .85fr) max-content;
+  align-items: center; gap: 14px; padding: 14px 18px; border-top: 1px solid var(--border);
+  box-shadow: inset 3px 0 0 var(--tone);
+}
+.adm-room:first-child { border-top: 0; }
+.adm-room.tone-muted { box-shadow: inset 3px 0 0 var(--border-mid); }
+.adm-room-id { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.adm-code { font-family: var(--font-mono); font-size: .92rem; font-weight: 500; color: var(--green-dark); }
+
+.adm-room-name { font-weight: 700; color: var(--text-primary); }
+.adm-room-floor { font-size: .76rem; color: var(--text-dim); }
+.adm-room-cams { display: flex; flex-direction: column; gap: 4px; }
+.adm-reporting { font-size: .76rem; font-weight: 700; color: var(--text-muted); }
+.adm-cam-line { display: grid; grid-template-columns: 8.6em minmax(0, 1fr); align-items: center; column-gap: 8px; }
+.adm-cam-line .adm-cam { justify-self: start; }   /* tags keep their size; every status starts at one line */
+.adm-cam { display: inline-block; padding: 1px 7px; border-radius: 5px; font-family: var(--font-mono); font-size: .7rem; white-space: nowrap; }
+.adm-cam.is-l, .adm-cam.is-r, .adm-cam.is-one { background: var(--bg-base); color: var(--text-muted); box-shadow: inset 0 0 0 1px var(--border); }
+/* Detector off: a red outline says it instead of a text label. */
+.adm-cam.is-off { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--alert) 35%, transparent); }
+.adm-cond { display: inline-flex; align-items: center; gap: 6px; font-size: .8rem; font-weight: 700; color: var(--tone); white-space: nowrap; }
+.adm-cond.tone-muted { color: var(--text-muted); font-weight: 600; }
+.adm-room-alerts { display: flex; flex-direction: column; gap: 2px; font-size: .82rem; }
+.adm-open { font-weight: 700; color: var(--text-muted); text-decoration: none; }
+.adm-open.is-hot { color: var(--alert); }
+a.adm-open:hover { text-decoration: underline; }
+.adm-last { font-size: .76rem; color: var(--text-dim); }
+.adm-room-act { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
+.adm-room-act .btn { justify-content: center; white-space: nowrap; }
+
+/* ── Needs attention ──────────────────────────────────────── */
+.adm-attn-list { list-style: none; margin: 0; padding: 0; }
+.adm-attn-list li + li { border-top: 1px solid var(--border); }
+.adm-attn-list a { display: flex; align-items: center; gap: 12px; padding: 12px 18px; color: inherit; text-decoration: none; }
+.adm-attn-list a:hover { background: var(--bg-base); color: inherit; }
+.adm-attn-ico { width: 32px; height: 32px; flex: none; border-radius: 9px; display: flex; align-items: center; justify-content: center; font-size: .8rem; color: var(--tone); background: var(--bg-base); }
+.adm-attn-ico.tone-alert { background: var(--alert-bg); }
+.adm-attn-ico.tone-warn  { background: var(--warn-bg); }
+.adm-attn-body { flex: 1; min-width: 0; font-size: .86rem; color: var(--text-primary); overflow-wrap: anywhere; }
+.adm-attn-issue { display: block; font-weight: 700; color: var(--tone); font-size: .82rem; }
+.adm-attn-body small { display: block; font-size: .74rem; color: var(--text-dim); }
+.adm-attn-go { color: var(--text-dim); font-size: .7rem; }
+
+/* ── Recent detection activity ───────────────────────────── */
+.adm-recent-list { list-style: none; margin: 0; padding: 0; }
+.adm-recent-list li + li { border-top: 1px solid var(--border); }
+.adm-recent-row {
+  display: grid; grid-template-columns: 72px 130px 120px minmax(140px, 320px) 150px minmax(110px, 1fr);
+  align-items: center; gap: 14px; width: 100%; padding: 10px 18px; border: 0; background: none; text-align: left;
+  color: var(--text-primary); font-family: var(--font-body); font-size: .86rem; cursor: pointer;
+}
+.adm-recent-row:hover { background: var(--bg-base); }
+.adm-recent-row:focus-visible { outline: 3px solid var(--border-focus); outline-offset: -3px; }
+.adm-thumb { width: 72px; height: 42px; border-radius: 6px; overflow: hidden; background: var(--bg-base); border: 1px solid var(--border); display: flex; align-items: center; justify-content: center; color: var(--text-dim); }
+.adm-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.adm-r-room { display: flex; flex-direction: column; min-width: 0; }
+.adm-r-room b { font-family: var(--font-mono); font-weight: 500; }
+.adm-r-room small { font-size: .74rem; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.adm-r-item { min-width: 0; }
+.adm-r-item code { display: block; font-family: var(--font-mono); font-size: .74rem; color: var(--text-dim); background: none; padding: 0; }
+.adm-recent-row time { font-size: .8rem; color: var(--text-dim); text-align: right; }
+.adm-recent-row .adm-cam { justify-self: start; }
+
+/* ── Event pop-up: staff review block ────────────────────── */
+.adm-review-panel { background: var(--bg-base); border: 1px solid var(--border); border-radius: 10px; padding: 12px 16px; margin: 14px 0 0; }
+.adm-review-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.adm-review-title { font-size: .8rem; font-weight: 700; color: var(--text-primary); }
+.adm-review-title i { margin-right: 5px; color: var(--green-main); }
+.adm-review-state { font-size: .76rem; color: var(--warn); font-weight: 700; display: flex; align-items: center; gap: 4px; }
+.adm-review-btns { display: flex; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.adm-review-btns > span { font-size: .76rem; color: var(--text-dim); font-weight: 600; }
+
+/* ── Smaller screens ─────────────────────────────────────── */
+@media (max-width: 640px) { .topbar-sub { display: none; } }
+@media (max-width: 520px) {
+  .adm-kpi { padding: 14px 14px 13px; }
+  .adm-kpi-label { white-space: normal; }
+  .adm-hello { flex-direction: column; align-items: flex-start; gap: 10px; }
+}
+
+/* ── Rows follow their PANEL's width (container queries), not the window's:
+      the panel is narrower whenever the sidebar or "Needs attention" is beside it. ── */
+.adm-rooms, .adm-recent { container-type: inline-size; }
+.adm-panel { min-width: 0; }
+@container (max-width: 640px) {
+  .adm-room { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); row-gap: 10px; }
+  .adm-room-alerts { flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+  .adm-room-act { flex-direction: row; justify-content: flex-end; align-items: center; }
+}
+@container (max-width: 470px) {
+  .adm-room { grid-template-columns: minmax(0, 1fr); }
+  .adm-room-act { justify-content: flex-start; flex-wrap: wrap; }
+}
+@container (max-width: 840px) {
+  .adm-recent-row { grid-template-columns: 64px minmax(0, 1fr) max-content; row-gap: 4px; }
+  .adm-recent-row .adm-r-room { grid-column: 2; }
+  .adm-recent-row .adm-cam { grid-column: 3; grid-row: 1; justify-self: end; }
+  .adm-recent-row .adm-r-item { grid-column: 2 / -1; }
+  .adm-recent-row .adm-cond { grid-column: 2; }
+  .adm-recent-row time { grid-column: 3; text-align: right; }
+  .adm-thumb { grid-row: 1 / span 3; align-self: start; }
+}
+
+/* Page layout follows the content area (the window minus the sidebar). */
+@container adm (max-width: 980px) { .adm-main { grid-template-columns: minmax(0, 1fr); } }
+
+@container adm (max-width: 760px) {
+  .adm-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .adm-kpi:nth-child(3) { border-left: 0; }
+  .adm-kpi:nth-child(n+3) { border-top: 1px solid var(--border); }
+}
+
+/* A date and its time never split across lines ("Nov 24, 12:16" / "AM"). */
+.adm-nowrap { white-space: nowrap; }
+.adm-attn-body small, .adm-recent-row time { white-space: nowrap; }
+
+/* Recent activity grouped by day */
+.adm-day {
+  display: flex; align-items: center; gap: 8px; margin: 0; padding: 10px 18px 6px;
+  font-family: var(--font-body); font-size: .74rem; font-weight: 700; color: var(--text-dim);
+  text-transform: uppercase; letter-spacing: var(--tracking-label); border-top: 1px solid var(--border);
+}
+.adm-panel-head + .adm-day { border-top: 0; }
+.adm-day span { font-family: var(--font-mono); font-weight: 500; text-transform: none; color: var(--text-muted); }
+.adm-empty-day { padding: 8px 18px 16px; text-align: left; font-size: .84rem; }

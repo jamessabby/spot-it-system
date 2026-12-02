@@ -2,9 +2,9 @@
 /**
  * S.P.O.T.-IT — Snapshot evidence filename generation.
  *
- * Pulled out of auth/ingest_detection.php so the naming rule (the actual fix for
- * the Snapshot A filename-collision bug — see CLAUDE.md "Evidence caveat",
- * 2026-11-12) is a plain function instead of inline script code, and can be
+ * Kept apart from auth/ingest_detection.php so the naming rule (every event gets
+ * its own file, so a later event can never overwrite earlier evidence) is a plain
+ * function instead of inline script code, and can be
  * unit-tested directly (tests/test_snapshot_naming.php) instead of re-implemented
  * in a test file. No dependencies — safe to require from ingest_detection.php
  * without pulling in sessions or other services' DBs.

@@ -1,13 +1,18 @@
 <?php
 /**
  * auth/reset_recalibration.php
- * Signal main.py to unpause monitoring and clear mass-deviation alerts.
+ * Signal main.py to unpause monitoring after a mass deviation.
+ *
+ * Nothing is deleted: the room's open pending/potential alerts are closed as
+ * 'dismissed' with a note, the mass-deviation log lines stay, and one
+ * 'monitoring_resumed' line records who resumed monitoring.
  */
 require_once __DIR__ . '/service_bootstrap.php';
 header('Content-Type: application/json; charset=utf-8');
 
 // Early validation
 $userRole = $_SESSION['user_role'] ?? '';
+$userId   = (int)($_SESSION['user_id'] ?? 0);
 session_write_close();
 
 if ($userRole !== 'admin' && $userRole !== 'staff') {
@@ -26,7 +31,7 @@ if (!$roomId) {
 }
 
 // Signal main.py to unpause via detection_mode.json (no DB lock contention)
-$mode_file = __DIR__ . '/../detection_mode.json';
+$mode_file = __DIR__ . '/../data/detection_mode.json';
 
 // Early exit if config file doesn't exist
 if (!file_exists($mode_file)) {
@@ -36,15 +41,23 @@ if (!file_exists($mode_file)) {
 }
 
 try {
-    // 1. Clear the mass-deviation / pending false-alarm detections for this room.
-    $monitorPdo->prepare(
-        "DELETE FROM detections WHERE room_id = ? AND status IN ('pending', 'potential')"
-    )->execute([$roomId]);
+    // 1. Close (not delete) the room's open alerts from the mass deviation: they stay
+    //    in Alerts -> Dismissed with the reason.
+    $closed = $monitorPdo->prepare(
+        "UPDATE detections
+            SET status = 'dismissed', verified_by = ?, updated_at = NOW(),
+                notes = CONCAT(COALESCE(notes, ''), CASE WHEN notes IS NULL OR notes = '' THEN '' ELSE ' | ' END,
+                               'Closed when monitoring resumed after a mass deviation.')
+          WHERE room_id = ? AND status IN ('pending', 'potential')"
+    );
+    $closed->execute([$userId ?: null, $roomId]);
+    $nClosed = $closed->rowCount();
 
-    // 2. Clear the mass-deviation monitoring log entries.
+    // 2. Record who resumed monitoring (the mass-deviation log lines are kept).
     $monitorPdo->prepare(
-        "DELETE FROM monitoring_logs WHERE room_id = ? AND event_type LIKE '%mass_deviation%'"
-    )->execute([$roomId]);
+        "INSERT INTO monitoring_logs (room_id, event_type, event_message, triggered_by, logged_at)
+         VALUES (?, 'monitoring_resumed', ?, ?, NOW())"
+    )->execute([$roomId, "Monitoring resumed after a mass deviation; {$nClosed} open alert(s) closed as dismissed.", $userId ?: null]);
 
     // 3. Mark the room active again.
     $monitorPdo->prepare(
@@ -55,12 +68,14 @@ try {
     $current = json_decode(file_get_contents($mode_file), true) ?? [];
     $current['reset_paused'] = true;
     $current['reset_timestamp'] = time();
+    require_once __DIR__ . '/detector_state.php';
+    $current = detector_tag_signal($current, 'reset', $roomId);
     $current['updated_at'] = date('Y-m-d H:i:s');
     file_put_contents($mode_file, json_encode($current, JSON_PRETTY_PRINT));
 
     echo json_encode([
         'success' => true,
-        'message' => "Recalibration alert dismissed for room '$roomId'. Live monitoring unpaused."
+        'message' => "Monitoring resumed for room '$roomId'. {$nClosed} open alert(s) moved to Dismissed; nothing was deleted."
     ]);
 
 } catch (Throwable $e) {

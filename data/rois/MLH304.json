@@ -1,0 +1,242 @@
+[
+    {
+        "label": "L_keyboard_4",
+        "tier": "tier1",
+        "x": 880,
+        "y": 435,
+        "w": 106,
+        "h": 38,
+        "frame_w": 1152,
+        "frame_h": 648
+    },
+    {
+        "label": "L_keyboard_2",
+        "tier": "tier1",
+        "x": 311,
+        "y": 473,
+        "w": 112,
+        "h": 30,
+        "frame_w": 1152,
+        "frame_h": 648
+    },
+    {
+        "label": "L_keyboard_6",
+        "tier": "tier1",
+        "x": 385,
+        "y": 291,
+        "w": 79,
+        "h": 19,
+        "frame_w": 1152,
+        "frame_h": 648
+    },
+    {
+        "label": "L_keyboard_3",
+        "tier": "tier1",
+        "x": 595,
+        "y": 457,
+        "w": 118,
+        "h": 31,
+        "frame_w": 1152,
+        "frame_h": 648
+    },
+    {
+        "label": "L_keyboard_7",
+        "tier": "tier1",
+        "x": 577,
+        "y": 277,
+        "w": 80,
+        "h": 18,
+        "frame_w": 1152,
+        "frame_h": 648
+    },
+    {
+        "label": "L_keyboard_1",
+        "tier": "tier1",
+        "x": 80,
+        "y": 476,
+        "w": 85,
+        "h": 28,
+        "frame_w": 1152,
+        "frame_h": 648
+    },
+    {
+        "label": "L_keyboard_5",
+        "tier": "tier1",
+        "x": 205,
+        "y": 306,
+        "w": 72,
+        "h": 20,
+        "frame_w": 1152,
+        "frame_h": 648
+    },
+    {
+        "label": "L_keyboard_8",
+        "tier": "tier1",
+        "x": 796,
+        "y": 267,
+        "w": 77,
+        "h": 15,
+        "frame_w": 1152,
+        "frame_h": 648
+    },
+    {
+        "label": "L_keyboard_9",
+        "tier": "tier1",
+        "x": 289,
+        "y": 211,
+        "w": 53,
+        "h": 13,
+        "frame_w": 1152,
+        "frame_h": 648
+    },
+    {
+        "label": "L_keyboard_10",
+        "tier": "tier1",
+        "x": 423,
+        "y": 197,
+        "w": 62,
+        "h": 13,
+        "frame_w": 1152,
+        "frame_h": 648
+    },
+    {
+        "label": "L_keyboard_11",
+        "tier": "tier1",
+        "x": 584,
+        "y": 188,
+        "w": 61,
+        "h": 13,
+        "frame_w": 1152,
+        "frame_h": 648
+    },
+    {
+        "label": "L_keyboard_12",
+        "tier": "tier1",
+        "x": 731,
+        "y": 178,
+        "w": 61,
+        "h": 13,
+        "frame_w": 1152,
+        "frame_h": 648
+    },
+    {
+        "label": "L_mouse_3",
+        "tier": "tier1",
+        "x": 738,
+        "y": 448,
+        "w": 41,
+        "h": 35,
+        "frame_w": 1152,
+        "frame_h": 648
+    },
+    {
+        "label": "L_mouse_2",
+        "tier": "tier1",
+        "x": 441,
+        "y": 470,
+        "w": 40,
+        "h": 27,
+        "frame_w": 1152,
+        "frame_h": 648
+    },
+    {
+        "label": "L_mouse_1",
+        "tier": "tier1",
+        "x": 190,
+        "y": 466,
+        "w": 32,
+        "h": 33,
+        "frame_w": 1152,
+        "frame_h": 648
+    },
+    {
+        "label": "L_mouse_7",
+        "tier": "tier1",
+        "x": 685,
+        "y": 276,
+        "w": 12,
+        "h": 11,
+        "frame_w": 1152,
+        "frame_h": 648
+    },
+    {
+        "label": "L_mouse_8",
+        "tier": "tier1",
+        "x": 882,
+        "y": 262,
+        "w": 15,
+        "h": 10,
+        "frame_w": 1152,
+        "frame_h": 648
+    },
+    {
+        "label": "L_mouse_6",
+        "tier": "tier1",
+        "x": 484,
+        "y": 288,
+        "w": 12,
+        "h": 12,
+        "frame_w": 1152,
+        "frame_h": 648
+    },
+    {
+        "label": "L_mouse_4",
+        "tier": "tier1",
+        "x": 993,
+        "y": 417,
+        "w": 43,
+        "h": 43,
+        "frame_w": 1152,
+        "frame_h": 648
+    },
+    {
+        "label": "L_mouse_12",
+        "tier": "tier1",
+        "x": 796,
+        "y": 174,
+        "w": 24,
+        "h": 13,
+        "frame_w": 1152,
+        "frame_h": 648
+    },
+    {
+        "label": "L_mouse_11",
+        "tier": "tier1",
+        "x": 655,
+        "y": 182,
+        "w": 19,
+        "h": 13,
+        "frame_w": 1152,
+        "frame_h": 648
+    },
+    {
+        "label": "L_mouse_10",
+        "tier": "tier1",
+        "x": 495,
+        "y": 193,
+        "w": 28,
+        "h": 15,
+        "frame_w": 1152,
+        "frame_h": 648
+    },
+    {
+        "label": "L_mouse_9",
+        "tier": "tier1",
+        "x": 347,
+        "y": 208,
+        "w": 21,
+        "h": 13,
+        "frame_w": 1152,
+        "frame_h": 648
+    },
+    {
+        "label": "L_mouse_5",
+        "tier": "tier1",
+        "x": 286,
+        "y": 300,
+        "w": 28,
+        "h": 28,
+        "frame_w": 1152,
+        "frame_h": 648
+    }
+]

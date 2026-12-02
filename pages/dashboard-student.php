@@ -64,62 +64,64 @@ try {
 <html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/>
-  <title>My Dashboard — S.P.O.T.-IT</title>
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/>
+  <title>My Dashboard | S.P.O.T.-IT</title>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Atkinson+Hyperlegible+Next:ital,wght@0,300..800;1,400&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet"/>
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet"/>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.6.0/css/all.min.css"/>
-  <link rel="stylesheet" href="../assets/css/dashboard.css"/>
-  <link rel="stylesheet" href="../assets/css/notifications.css"/>
-  <link rel="stylesheet" href="../assets/css/skeleton.css"/>
-  <link rel="stylesheet" href="../assets/css/onboarding.css"/>
-  <script>(function(){document.documentElement.setAttribute('data-theme',localStorage.getItem('spotit_theme')||'light')})();</script>
+  <link rel="stylesheet" href="<?= spotit_asset('css/dashboard.css') ?>"/>
+  <link rel="stylesheet" href="<?= spotit_asset('css/components/notifications.css') ?>"/>
+  <link rel="stylesheet" href="<?= spotit_asset('css/components/skeleton.css') ?>"/>
+  <link rel="stylesheet" href="<?= spotit_asset('css/components/onboarding.css') ?>"/>
+  
+<link rel="icon" href="../assets/images/brand/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="../assets/images/brand/apple-touch-icon.png">
 </head>
 <body data-skeleton="dashboard">
-<script src="../assets/js/skeleton.js"></script>
+<script src="<?= spotit_asset('js/skeleton.js') ?>"></script>
 <div class="app-shell">
-  <?php include '_sidebar.php'; ?>
+  <?php include __DIR__ . '/partials/sidebar.php'; ?>
   <div class="main-content">
     <div class="topbar">
       <button class="tb-btn tb-hamburger" id="hamburgerBtn" onclick="toggleSidebar()"><i class="fa-solid fa-bars"></i></button>
-      <div><span class="topbar-title">My Dashboard</span><span class="topbar-sub">— Lost &amp; Found Portal</span></div>
+      <div><span class="topbar-title">My Dashboard</span><span class="topbar-sub">Lost &amp; Found Portal</span></div>
       <div class="topbar-right">
-        <span style="font-family:var(--font-mono);font-size:.7rem;color:var(--text-dim);" id="liveClock"></span>
         <button class="tb-btn notif-bell-wrap" onclick="toggleNotifPanel()" title="Notifications">
           <i class="fa-solid fa-bell"></i>
           <div class="notif-bell-dot" id="notifDotStudent"></div>
         </button>
-        <button class="tb-btn" onclick="toggleTheme()"><i class="fa-solid fa-circle-half-stroke"></i></button>
       </div>
     </div>
 
     <div class="page-body">
-      <!-- Welcome banner -->
+      <?php /* Welcome banner */ ?>
       <div id="tourWelcomeBanner" style="background:linear-gradient(135deg,var(--green-dark) 0%,var(--green-main) 100%);border-radius:var(--radius-lg);padding:24px 28px;margin-bottom:22px;display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;">
         <div>
-          <div style="font-family:var(--font-display);font-size:.65rem;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:rgba(255,255,255,.5);margin-bottom:.4rem;">Student Portal</div>
+          <div style="font-family:var(--font-display);font-size:.65rem;font-weight:700;letter-spacing: .03em;text-transform:uppercase;color:rgba(255,255,255,.5);margin-bottom:.4rem;">Student Portal</div>
           <div style="font-family:var(--font-display);font-size:1.3rem;font-weight:800;color:#fff;margin-bottom:.3rem;">Hi, <?= htmlspecialchars($_SESSION['user_name'] ?? 'Student') ?>!</div>
           <div style="font-size:.82rem;color:rgba(255,255,255,.65);font-weight:300;">Check if any of your items have been recovered in the CEAT building.</div>
         </div>
-        <a href="lost-thread.php" id="tourBrowseBtn" style="display:inline-flex;align-items:center;gap:8px;padding:10px 20px;border-radius:9px;background:rgba(255,255,255,.15);border:1px solid rgba(255,255,255,.2);color:#fff;font-family:var(--font-display);font-size:.8rem;font-weight:700;text-decoration:none;transition:var(--transition);">
-          <i class="fa-solid fa-magnifying-glass"></i> Browse Recovered Items
-        </a>
+        <?php /* Search: typing "tumbler" or "phone" opens Lost & Found already filtered. */ ?>
+        <form action="lost-thread.php" method="get" class="stu-search" id="tourBrowseBtn" role="search">
+          <i class="fa-solid fa-magnifying-glass"></i>
+          <input type="search" name="q" placeholder="Search lost &amp; found — e.g. tumbler, phone, umbrella" aria-label="Search lost and found items"/>
+          <button type="submit">Search</button>
+        </form>
       </div>
 
-      <div class="stat-grid" id="tourStatGrid">
-        <div class="stat-card"><div class="stat-icon warn"><i class="fa-solid fa-clock"></i></div><div><div class="stat-num"><?= $statPendingClaims ?></div><div class="stat-label">Pending Claim<?= $statPendingClaims === 1 ? '' : 's' ?></div><div class="stat-delta flat">Awaiting review</div></div></div>
-        <div class="stat-card"><div class="stat-icon ok"><i class="fa-solid fa-circle-check"></i></div><div><div class="stat-num"><?= $statItemsClaimed ?></div><div class="stat-label">Item<?= $statItemsClaimed === 1 ? '' : 's' ?> Claimed</div><div class="stat-delta down">Completed</div></div></div>
-        <div class="stat-card"><div class="stat-icon info"><i class="fa-solid fa-box-open"></i></div><div><div class="stat-num"><?= $statTotalRecovered ?></div><div class="stat-label">Items in Recovered Log</div><div class="stat-delta flat">Available now</div></div></div>
-        <div class="stat-card"><div class="stat-icon green"><i class="fa-solid fa-door-open"></i></div><div><div class="stat-num"><?= $statRoomsMonitored ?></div><div class="stat-label">Rooms Monitored</div><div class="stat-delta flat">CEAT Building</div></div></div>
+      <div class="stat-grid stu-stats" id="tourStatGrid">
+        <div class="stat-card"><div class="stat-icon info"><i class="fa-solid fa-box-open"></i></div><div><div class="stat-num"><?= $statTotalRecovered ?></div><div class="stat-label">Available to claim</div></div></div>
+        <div class="stat-card"><div class="stat-icon warn"><i class="fa-solid fa-hourglass-half"></i></div><div><div class="stat-num"><?= $statPendingClaims ?></div><div class="stat-label">Your claims in progress</div></div></div>
+        <div class="stat-card"><div class="stat-icon ok"><i class="fa-solid fa-circle-check"></i></div><div><div class="stat-num"><?= $statItemsClaimed ?></div><div class="stat-label">Items you collected</div></div></div>
       </div>
 
       <div style="display:grid;grid-template-columns:1fr 320px;gap:18px;align-items:start;">
         <div style="display:flex;flex-direction:column;gap:18px;">
 
-          <!-- My claims -->
+          <?php /* My claims */ ?>
           <div class="card" id="tourClaimHistory">
             <div class="card-head">
               <div class="card-title"><i class="fa-solid fa-clock-rotate-left"></i> My Claim History</div>
-              <a href="lost-thread.php" class="card-action"><i class="fa-solid fa-plus"></i> Browse Items</a>
+              <a href="lost-thread.php" class="card-action"><i class="fa-solid fa-box-open"></i> Lost &amp; Found</a>
             </div>
             <?php if (empty($myClaims)): ?>
             <div style="padding:24px;text-align:center;color:var(--text-dim);font-size:.82rem;">
@@ -177,14 +179,14 @@ try {
             <?php endif; ?>
             <div style="padding:14px 16px;">
               <a href="lost-thread.php" class="btn btn-primary" style="width:100%;justify-content:center;">
-                <i class="fa-solid fa-magnifying-glass"></i> Browse All Recovered Items
+                <i class="fa-solid fa-magnifying-glass"></i> Browse Lost &amp; Found
               </a>
             </div>
           </div>
 
-          <!-- How claiming works -->
+          <?php /* How claiming works */ ?>
           <div class="card">
-            <div class="card-head"><div class="card-title"><i class="fa-solid fa-circle-question"></i> How to Claim a Recovered Item</div></div>
+            <div class="card-head"><div class="card-title"><i class="fa-solid fa-circle-question"></i> How to Claim an Item</div></div>
             <div style="padding:18px 20px;display:grid;grid-template-columns:repeat(3,1fr);gap:14px;">
               <?php
               $steps = [
@@ -208,10 +210,10 @@ try {
           </div>
         </div>
 
-        <!-- Right: Recent recoveries preview -->
+        <?php /* Right: Recent recoveries preview */ ?>
         <div style="display:flex;flex-direction:column;gap:18px;">
           <div class="card" id="tourRecentRecovered">
-            <div class="card-head"><div class="card-title"><i class="fa-solid fa-box-open"></i> Recently Recovered</div><a href="lost-thread.php" class="card-action">See All</a></div>
+            <div class="card-head"><div class="card-title"><i class="fa-solid fa-box-open"></i> New in Lost &amp; Found</div><a href="lost-thread.php" class="card-action">See All</a></div>
             <?php if (empty($recentRecoveries)): ?>
             <div style="padding:20px;text-align:center;color:var(--text-dim);font-size:.82rem;">
               No recently recovered items logged.
@@ -239,10 +241,7 @@ try {
               <?php if ($r['status'] === 'recovered'): ?>
               <button class="btn btn-sm btn-ok" onclick="openClaimModal(<?= $r['recovery_id'] ?>,'<?= htmlspecialchars(addslashes($r['item_type'] ?? 'Item')) ?>','<?= $r['room_id'] ?>')">Claim</button>
               <?php else: ?>
-              <!-- status is 'pending_claim': someone already submitted a claim for this
-                   one (auth/submit_claim.php only accepts recovery_id where status='recovered'),
-                   so a Claim button here would always fail with a generic "already claimed"
-                   error. Say why instead of offering a dead-end action. -->
+              <?php /* status is 'pending_claim': someone already submitted a claim for this one (auth/submit_claim.php only accepts recovery_id where status='recovered'), so a Claim button here would always fail with a generic "already claimed" error. Say why instead of offering a dead-end action. */ ?>
               <span class="badge badge-warn" title="Someone has already submitted a claim for this item.">Claim Pending</span>
               <?php endif; ?>
             </div>
@@ -260,7 +259,7 @@ try {
                 If your item is missing, it may have been detected by the S.P.O.T.-IT cameras. Browse the recovered items thread or visit the Dispensing Room.
               </p>
               <a href="lost-thread.php" class="btn btn-primary" style="width:100%;justify-content:center;">
-                <i class="fa-solid fa-magnifying-glass"></i> Search Recovered Items
+                <i class="fa-solid fa-magnifying-glass"></i> Search Lost &amp; Found
               </a>
             </div>
           </div>
@@ -270,7 +269,7 @@ try {
   </div>
 </div>
 
-<!-- Quick claim modal -->
+<?php /* Quick claim modal */ ?>
 <div class="modal-overlay" id="claimModal" onclick="if(event.target===this)closeModal('claimModal')">
   <div class="modal-box" style="max-width:440px;">
     <div class="modal-head"><div class="modal-title">Submit Claim Request</div><div class="modal-close" onclick="closeModal('claimModal')"><i class="fa-solid fa-xmark"></i></div></div>
@@ -284,7 +283,7 @@ try {
         <span>Pickup location: <strong style="color:var(--text-primary);">Dispensing Room</strong> — same for every item, regardless of where it was found.</span>
       </div>
       <div class="form-group"><label class="form-label">Full Name *</label><input type="text" id="ci_name" class="form-control" placeholder="e.g. Maria Santos"/></div>
-      <div class="form-group"><label class="form-label">University ID *</label><input type="text" id="ci_id" class="form-control" placeholder="e.g. 2021-00001"/></div>
+      <div class="form-group"><label class="form-label">University ID *</label><input type="text" id="ci_id" class="form-control" placeholder="e.g. 202330005" maxlength="9" inputmode="numeric"/></div>
       <div class="form-group"><label class="form-label">Describe Your Item *</label><textarea id="ci_desc" class="form-control" rows="3" placeholder="Color, brand, markings, contents, damage — anything that proves it's yours."></textarea></div>
       <div class="form-group"><label class="form-label">Contact Number</label><input type="tel" id="ci_contact" class="form-control" placeholder="e.g. 09xx-xxx-xxxx"/></div>
       <div style="padding:12px;background:var(--warn-bg);border:1px solid var(--warn-border);border-radius:9px;font-size:.78rem;color:var(--text-primary);margin-bottom:1rem;">
@@ -299,7 +298,7 @@ try {
   </div>
 </div>
 
-<!-- ══════ SHARED NOTIFICATION PANEL ══════ -->
+<?php /* ══════ SHARED NOTIFICATION PANEL ══════ */ ?>
 <div class="notif-panel" id="notifPanel">
   <div class="notif-panel-head">
     <div class="notif-panel-title">
@@ -355,7 +354,7 @@ try {
 </div>
 <div class="notif-backdrop" id="notifBackdrop" onclick="toggleNotifPanel()"></div>
 <div class="toast-stack" id="toastStack"></div>
-<script src="../assets/js/spotit.js"></script>
+<script src="<?= spotit_asset('js/spotit.js') ?>"></script>
 <script>
 startLiveClock('liveClock');
 let currentDetailId;
@@ -413,13 +412,13 @@ window.SPOTIT_TOUR_STEPS = [
     target: '#sidebar',
     icon: 'fa-solid fa-compass',
     title: 'Welcome to S.P.O.T.-IT!',
-    desc: 'From here you can browse recovered items, track your claims, and manage your posts — everything for the CEAT lost &amp; found system.',
+    desc: 'Lost &amp; Found, the Social Feed (and your own posts under it), My Claims and Announcements are all here.',
     placement: 'right',
   },
   {
     target: '#tourBrowseBtn',
     icon: 'fa-solid fa-magnifying-glass',
-    title: 'Browse Recovered Items',
+    title: 'Browse Lost & Found',
     desc: 'Lost something? Click here anytime to search the full list of items detected or surrendered across all CEAT laboratory rooms.',
     placement: 'bottom',
   },
@@ -440,11 +439,25 @@ window.SPOTIT_TOUR_STEPS = [
   {
     target: '#tourRecentRecovered',
     icon: 'fa-solid fa-box-open',
-    title: 'Recently Recovered Items',
+    title: 'New in Lost & Found',
     desc: 'A live preview of the newest items found in CEAT rooms. Recognize something of yours? Click <strong>Claim</strong> right from here.',
     placement: 'left',
   },
+  {
+    target: '.tb-bell-btn',
+    icon: 'fa-solid fa-bell',
+    title: 'Notifications',
+    desc: 'Updates on your claims, posts and announcements. Open one to go straight to it.',
+    placement: 'bottom',
+  },
+  {
+    target: '.tb-account-btn',
+    icon: 'fa-solid fa-circle-user',
+    title: 'Your Account',
+    desc: 'Your profile photo opens your Profile, Settings (privacy, this tour) and Sign out.',
+    placement: 'bottom',
+  },
 ];
 </script>
-<script src="../assets/js/onboarding.js"></script>
+<script src="<?= spotit_asset('js/onboarding.js') ?>"></script>
 </body></html>

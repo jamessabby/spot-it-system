@@ -50,9 +50,9 @@ if ($token !== '' && preg_match('/^[a-f0-9]{64}$/', $token)) {
 
                 try {
                     $monitorPdo->prepare(
-                        "INSERT INTO monitoring_logs (event_type, event_message, logged_at)
-                         VALUES ('email_verified', ?, NOW())"
-                    )->execute(["Email confirmed: {$user['email']}"]);
+                        "INSERT INTO monitoring_logs (event_type, event_message, triggered_by, logged_at)
+                         VALUES ('email_verified', ?, ?, NOW())"
+                    )->execute(["Email confirmed: {$user['email']}", (int)$user['id']]);
                 } catch (Throwable $e) { /* non-critical */ }
 
                 $state = 'ok';

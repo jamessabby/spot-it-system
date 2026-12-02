@@ -8,7 +8,7 @@
  * variables, then falls back to XAMPP defaults.
  *
  * On XAMPP you do not need this file at all — the defaults already work.
- * On Hostinger you do. See md_files/DEPLOYMENT_GUIDE.md.
+ * On Hostinger you do. See docs/DEPLOYMENT_GUIDE.md.
  */
 
 return [

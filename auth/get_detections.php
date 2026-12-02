@@ -6,13 +6,6 @@
  * GET endpoint. Returns JSON.
  * Called every 10s by dashboard JS.
  *
- * FIXES:
- *   G4 — Summary badge for 'potential' previously queried a mix of status + elapsed
- *        which always returned 0 because status was never actually written to
- *        'potential' in the DB. Now that escalate_detections.php writes the status,
- *        we query status = 'potential' directly. The 'pending' badge also fixed:
- *        it now correctly shows items detected but not yet at the 30-min threshold.
- *
  * MICROSERVICES: Reads from spotit_monitor_db and spotit_lf_db.
  */
 require_once __DIR__ . '/service_bootstrap.php';
@@ -108,6 +101,9 @@ if ($det_id > 0) {
     $where[] = "d.room_id != 'DESK'";
 }
 if ($status)  { $where[] = 'd.status = ?';    $params[] = $status; }
+// ?camera=1|2 -> events from that camera only (LEFT / RIGHT; migration 14).
+$camera = (int)($_GET['camera'] ?? 0);
+if (in_array($camera, [1, 2], true)) { $where[] = 'd.camera_no = ?'; $params[] = $camera; }
 
 $whereSQL = implode(' AND ', $where);
 
@@ -116,7 +112,9 @@ try {
         "SELECT
             d.detection_id,
             d.room_id,
+            d.camera_no,
             r.room_name,
+            r.camera_count,
             d.object_type,
             d.object_zone,
             d.detected_at,
@@ -125,11 +123,6 @@ try {
             d.baseline_count,
             d.live_count,
             (d.live_count - d.baseline_count)  AS deviation,
-            d.roi_change_pct,
-            d.match_score,
-            d.confidence_score,
-            d.confidence_grade,
-            d.confidence_factors,
             d.validation_status,
             d.validated_by,
             d.validated_at,

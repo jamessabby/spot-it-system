@@ -63,6 +63,11 @@ if (!$claim) {
 if ($claim['status'] === 'claimed') {
     ms_json(['success' => false, 'message' => 'This claim has already been completed.']);
 }
+// Only an open claim can be handed over: 'pending' or 'verified' (approved).
+// A rejected, archived or already claimed claim can never become a handoff record.
+if (!in_array($claim['status'], ['pending', 'verified'], true)) {
+    ms_json(['success' => false, 'message' => "This claim is '{$claim['status']}' and can no longer be handed over."]);
+}
 
 // ── 2. Fetch the recovered item ───────────────────────────────────────────────
 $itemStmt = $lfPdo->prepare("SELECT * FROM recovered_items WHERE recovery_id = ? LIMIT 1");

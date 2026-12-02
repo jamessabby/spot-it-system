@@ -1,0 +1,89 @@
+/* settings.css — S.P.O.T.-IT Settings Page */
+
+/* Settings nav pills */
+.settings-nav {
+  display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 18px;
+}
+.sn-pill {
+  display: flex; align-items: center; gap: 7px;
+  padding: 8px 16px; border-radius: 100px;
+  border: 1px solid var(--border); background: var(--bg-surface);
+  font-family: var(--font-display); font-size: .74rem; font-weight: 700;
+  color: var(--text-muted); cursor: pointer; transition: var(--transition);
+}
+.sn-pill i { font-size: .7rem; }
+.sn-pill:hover  { border-color: var(--green-main); color: var(--green-main); background: var(--green-pale); }
+.sn-pill.active { background: var(--green-main); color: #fff; border-color: var(--green-main); }
+
+/* Setting row */
+.setting-row {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 20px; padding: 14px 18px; border-bottom: 1px solid var(--border);
+  transition: background var(--transition);
+}
+.setting-row:last-child { border-bottom: none; }
+.setting-row:hover { background: var(--bg-base); }
+.setting-info { flex: 1; }
+.setting-label {
+  font-size: .82rem; font-weight: 600; color: var(--text-primary); margin-bottom: 2px;
+}
+.setting-desc  { font-size: .74rem; color: var(--text-dim); line-height: 1.5; }
+
+/* Toggle switch */
+.toggle-switch {
+  position: relative; display: inline-flex; flex-shrink: 0;
+  width: 42px; height: 24px; cursor: pointer;
+}
+.toggle-switch input { opacity: 0; width: 0; height: 0; }
+.toggle-slider {
+  position: absolute; inset: 0; border-radius: 100px;
+  background: var(--border-mid); transition: .25s;
+}
+.toggle-slider::before {
+  content: ''; position: absolute;
+  width: 18px; height: 18px; border-radius: 50%;
+  background: #fff; box-shadow: var(--shadow-sm);
+  left: 3px; top: 3px; transition: .25s;
+}
+.toggle-switch input:checked + .toggle-slider {
+  background: var(--green-main);
+}
+.toggle-switch input:checked + .toggle-slider::before {
+  transform: translateX(18px);
+}
+
+/* ── Detection method (System tab) ─────────────────────────── */
+.dm-card { margin-bottom: 16px; }
+.dm-scope { margin-left: auto; font-size: .74rem; color: var(--text-dim); }
+.dm-options { display: grid; gap: 10px; padding: 14px 18px 4px; }
+.dm-opt {
+  display: flex; flex-direction: column; gap: 4px; width: 100%; padding: 12px 14px; text-align: left; cursor: pointer;
+  background: var(--bg-surface); border: 1px solid var(--border-mid); border-radius: 10px; color: var(--text-primary);
+  font-family: var(--font-body); transition: border-color var(--transition), background var(--transition);
+}
+.dm-opt:hover { border-color: var(--green-main); }
+.dm-opt:focus-visible { outline: 3px solid var(--border-focus); outline-offset: 2px; }
+.dm-opt.is-on { border-color: var(--green-main); background: var(--green-pale); box-shadow: inset 3px 0 0 var(--green-main); cursor: default; }
+.dm-opt:disabled { opacity: .6; cursor: wait; }
+.dm-opt-top { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.dm-opt-top b { font-size: .92rem; }
+.dm-weight { font-size: .66rem; font-weight: 700; padding: 1px 7px; border-radius: 999px; text-transform: uppercase; letter-spacing: var(--tracking-label); }
+.dm-weight.is-light   { background: var(--ok-bg); color: var(--ok); }
+.dm-weight.is-heavy   { background: var(--warn-bg); color: #b45309; }
+.dm-weight.is-default { background: var(--bg-base); color: var(--text-muted); border: 1px solid var(--border); }
+
+.dm-check { display: none; margin-left: auto; font-size: .76rem; font-weight: 700; color: var(--green-main); }
+.dm-opt.is-on .dm-check { display: inline-flex; align-items: center; gap: 5px; }
+.dm-desc { font-size: .8rem; color: var(--text-muted); line-height: 1.45; }
+.dm-note { display: flex; gap: 8px; margin: 0; padding: 10px 18px 14px; font-size: .76rem; color: var(--text-dim); }
+
+/* Text blocks and the Account details list (body font, like the landing footer). */
+.st-text { padding: 14px 18px; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.st-text p { margin: 0; font-size: .86rem; line-height: 1.6; color: var(--text-muted); }
+.st-row { flex-direction: row; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.st-row > div { flex: 1 1 320px; }
+.st-strong { font-size: .9rem; font-weight: 700; color: var(--text-primary); margin-bottom: 2px; }
+.st-detail { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--border); font-family: var(--font-body); font-size: .88rem; }
+.st-detail:last-child { border-bottom: 0; }
+.st-detail span { color: var(--text-muted); }
+.st-detail b { font-weight: 600; color: var(--text-primary); text-align: right; }

@@ -97,9 +97,13 @@ try {
         $n['event_status']       = $st['status'] ?? null;
         $n['event_status_label'] = $st['status_label'] ?? 'Event no longer on record';
         $n['event_closed']       = (bool) ($st['closed'] ?? false);
-        // Staff land on the dashboard with that event's pop-up open.
+        // Staff land on that room's Alerts page with the event open; the
+        // dashboard pop-up is the fallback when the notification names no room.
         if ($isStaff && $st !== null && !$n['link']) {
-            $n['link'] = 'dashboard-admin.php?event=' . $did;
+            $rid = (string)($n['room_id'] ?? '');
+            $n['link'] = preg_match('/^[A-Z0-9_]{1,20}$/i', $rid)
+                ? 'alerts.php?room=' . rawurlencode(strtoupper($rid)) . '&event=' . $did
+                : 'dashboard-admin.php?event=' . $did;
         }
     }
     unset($n);

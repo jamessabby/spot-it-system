@@ -1,0 +1,76 @@
+{
+    "ZZT1": {
+        "categories": [
+            {
+                "name": "Keyboard",
+                "keywords": [
+                    "keyboard",
+                    "kb"
+                ]
+            },
+            {
+                "name": "Mouse",
+                "keywords": [
+                    "mouse"
+                ]
+            },
+            {
+                "name": "Monitor",
+                "keywords": [
+                    "monitor",
+                    "screen",
+                    "display"
+                ]
+            },
+            {
+                "name": "PC Unit",
+                "keywords": [
+                    "pc",
+                    "cpu",
+                    "tower",
+                    "unit",
+                    "computer"
+                ]
+            },
+            {
+                "name": "Headset",
+                "keywords": [
+                    "headset",
+                    "headphone"
+                ]
+            }
+        ],
+        "assignments": {
+            "keyboard1": "Mouse"
+        }
+    },
+    "ZZT3": {
+        "categories": [
+            {
+                "name": "Keyboard",
+                "keywords": [
+                    "keyboard"
+                ]
+            },
+            {
+                "name": "Mouse",
+                "keywords": [
+                    "mouse"
+                ]
+            },
+            {
+                "name": "Monitor",
+                "keywords": [
+                    "monitor"
+                ]
+            },
+            {
+                "name": "Oscilloscope",
+                "keywords": [
+                    "oscilloscope"
+                ]
+            }
+        ],
+        "assignments": []
+    }
+}

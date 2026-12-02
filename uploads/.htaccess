@@ -67,7 +67,10 @@ SetHandler none
 # no evidence. MUST come after the media allowlist above: Apache applies the
 # LAST matching <FilesMatch>, so placed earlier this block would be overridden
 # by it.
-<FilesMatch "(_registered_|_snapshot_[AB]\.|_a_[a-f0-9]+\.|_[0-9]+_b_[a-z0-9]+\.|^claim_)">
+# 2026-11-24: also Lost & Found listing photos (^lst_, uploads/listings/, served by
+# auth/listing_image.php) and their copies on received items (^listing_, served by
+# auth/snapshot.php) — a pending post's photo is private to its author and admins.
+<FilesMatch "(_registered_|_snapshot_[AB]\.|_a_[a-f0-9]+\.|_[0-9]+_b_[a-z0-9]+\.|^claim_|^lst_|^listing_)">
   <IfModule mod_authz_core.c>
     Require all denied
   </IfModule>

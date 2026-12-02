@@ -128,13 +128,33 @@ function ms_camera_ip_conflict(PDO $monitorPdo, string $cameraIp, string $except
     $cameraIp = trim($cameraIp);
     if ($cameraIp === '') return null;   // no camera assigned = nothing to conflict with
 
+    // Either camera slot counts (migration 13 added camera2_ip).
     $stmt = $monitorPdo->prepare(
         "SELECT room_id, room_name FROM rooms
-         WHERE camera_ip = ? AND room_id != ? AND is_active = 1 AND is_enabled = 1
+         WHERE (camera_ip = ? OR camera2_ip = ?) AND room_id != ? AND is_active = 1 AND is_enabled = 1
          LIMIT 1"
     );
-    $stmt->execute([$cameraIp, strtoupper(trim($exceptRoomId))]);
+    $stmt->execute([$cameraIp, $cameraIp, strtoupper(trim($exceptRoomId))]);
     return $stmt->fetch() ?: null;
+}
+
+/**
+ * Room codes carry their floor (Sab's convention):
+ *   <building letters><H|B><floor digit><2-digit room number>
+ *   MLH301 = building ML, above ground (H), 3rd floor, room 01
+ *   MLB205 = building ML, basement (B), basement level 2, room 05
+ * Returns null for codes that do not follow it (legacy ids such as ROOM_1).
+ */
+function ms_parse_room_code(string $code): ?array {
+    if (!preg_match('/^([A-Z]{1,4})([HB])([1-9])(\d{2})$/', strtoupper(trim($code)), $m)) return null;
+    $n = (int)$m[3];
+    $ord = $n . (($n % 100 >= 11 && $n % 100 <= 13) ? 'th' : (['th','st','nd','rd'][$n % 10] ?? 'th'));
+    $label = $m[2] === 'H' ? "{$ord} Floor" : "Basement {$n}";
+    return [
+        'building' => $m[1], 'level' => $m[2], 'floor' => $n, 'room_no' => $m[4],
+        'floor_label' => $label . ' · ' . $m[1] . $m[2],     // e.g. "3rd Floor · MLH", stored in rooms.floor
+        'floor_short' => ($m[2] === 'H' ? 'High ' : 'Base ') . $n, // e.g. "Base 1", "High 3": room cards (building is in the code)
+    ];
 }
 
 // ── DLSU-D domain check ───────────────────────────────────────────────────────
@@ -150,7 +170,19 @@ function ms_set_session(array $user): void {
     $_SESSION['user_role']  = $user['role'];
     $_SESSION['user_name']  = $user['full_name'];
     $_SESSION['user_email'] = $user['email'];
+    $_SESSION['user_avatar'] = null;
+    global $userPdo;
+    if ($userPdo instanceof PDO) {
+        try {
+            $st = $userPdo->prepare("SELECT profile_pic FROM user_profiles WHERE user_id = ? LIMIT 1");
+            $st->execute([$user['id']]);
+            $_SESSION['user_avatar'] = $st->fetchColumn() ?: null;
+        } catch (Throwable $e) { /* no photo is fine */ }
+    }
     session_regenerate_id(true);
+    // A successful sign-in ends any earlier revocation (role change in User
+    // Management). Archived / banned / deleted accounts never get this far.
+    if (in_array((int)$user['id'], spotit_revoked_users(), true)) spotit_set_revoked((int)$user['id'], false);
 }
 
 function ms_require_auth(string $redirect = '../pages/login.php'): void {
@@ -179,8 +211,8 @@ function ms_json(array $data, int $status = 200): void {
 // escalation as "Confirmed Missing".
 
 // ── Snapshot evidence URLs ─────────────────────────────────────────────────────
-// Evidence files are no longer fetched straight from uploads/snapshots/ (denied
-// in uploads/.htaccess); every page gets its image through auth/snapshot.php.
+// Evidence files are never fetched straight from uploads/snapshots/ (denied in
+// uploads/.htaccess); every page gets its image through auth/snapshot.php.
 function ms_snapshot_url(?string $path): ?string
 {
     $name = $path ? basename($path) : '';
@@ -272,4 +304,39 @@ function ms_notify(
         } catch (Throwable $e) { /* skip duplicates / constraint errors */ }
     }
     return $count;
+}
+
+/**
+ * Validate the Room Setup form (add_room.php / edit_room.php).
+ * One name field (room_type is no longer asked for), floor derived from the
+ * room code, camera_count 1 or 2, camera 2 only kept when count = 2.
+ * Returns [array $data, ?string $error]. Passwords are '' when not typed, so
+ * the caller can keep the stored one.
+ */
+function ms_room_form_input(PDO $monitorPdo, array $in, string $roomId, bool $isNew): array {
+    $code = ms_parse_room_code($roomId);
+    if ($isNew && !$code) {
+        return [[], 'Use the room code format: building letters, H (above ground) or B (basement), floor digit, '
+                  . '2-digit room number — e.g. MLH301 = 3rd floor room 01, MLB205 = basement 2 room 05.'];
+    }
+    $name  = trim((string)($in['room_name'] ?? ''));
+    $count = (int)($in['camera_count'] ?? 1);
+    if ($name === '' || mb_strlen($name) > 100) return [[], 'Enter the room name (up to 100 characters).'];
+    if (!in_array($count, [1, 2], true)) return [[], 'Camera count must be 1 or 2.'];
+
+    $cams = [];
+    foreach ([1 => '', 2 => '2'] as $n => $sfx) {
+        $ip = trim((string)($in["camera{$sfx}_ip"] ?? ''));
+        if ($n === 2 && $count === 1) { $cams[$n] = ['ip' => '', 'user' => '', 'pass' => '', 'clear' => true]; continue; }
+        if ($ip !== '' && !filter_var($ip, FILTER_VALIDATE_IP)) return [[], "Camera {$n}: \"{$ip}\" is not a valid IP address."];
+        if ($ip !== '' && ($c = ms_camera_ip_conflict($monitorPdo, $ip, $roomId))) {
+            return [[], "Camera {$n}: {$ip} is already assigned to {$c['room_id']} ({$c['room_name']}). Disable that room first to free the camera."];
+        }
+        $cams[$n] = ['ip' => $ip, 'user' => trim((string)($in["camera{$sfx}_user"] ?? '')),
+                     'pass' => (string)($in["camera{$sfx}_pass"] ?? ''), 'clear' => false];
+    }
+    if ($count === 2 && $cams[1]['ip'] !== '' && $cams[1]['ip'] === $cams[2]['ip']) {
+        return [[], 'Camera 1 and camera 2 cannot use the same IP address.'];
+    }
+    return [['name' => $name, 'count' => $count, 'floor' => $code['floor_label'] ?? null, 'cams' => $cams], null];
 }

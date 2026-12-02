@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/service_bootstrap.php';
+require_once __DIR__ . '/detector_state.php';
 header('Content-Type: application/json; charset=utf-8');
 
 ms_require_auth('../pages/login.php');
@@ -12,8 +13,10 @@ $roomId = trim($_GET['room_id'] ?? '');
 
 if ($roomId !== '') {
     try {
-        $stmt = $monitorPdo->prepare("SELECT roi_label, tier, bounding_box FROM registered_lab_items WHERE room_id = ?");
-        $stmt->execute([$roomId]);
+        // camera=2 -> that camera's zones only. Without it: camera 1's,
+        // which for a one-camera room is every zone, as before.
+        $stmt = $monitorPdo->prepare("SELECT roi_label, tier, bounding_box FROM registered_lab_items WHERE room_id = ? AND camera_no = ?");
+        $stmt->execute([$roomId, detector_camera_param()]);
         $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
         
         $rois = [];
@@ -33,7 +36,7 @@ if ($roomId !== '') {
         echo '[]';
     }
 } else {
-    $targetJson = __DIR__ . '/../rois.json';
+    $targetJson = __DIR__ . '/../data/rois/DESK.json';
     if (file_exists($targetJson)) {
         $rois = json_decode(file_get_contents($targetJson), true) ?: [];
         foreach ($rois as &$r) {

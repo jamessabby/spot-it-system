@@ -49,6 +49,10 @@ try {
     )->execute([$actorId, $actorName, $title, $content, $category, $pinned]);
 
     $annId = (int)$communityPdo->lastInsertId();
+    // The author has obviously read it: no unread badge on their own post.
+    // (Receipt only — view_count stays a count of student readers.)
+    $communityPdo->prepare("INSERT IGNORE INTO announcement_reads (announcement_id, user_id) VALUES (?, ?)")
+                 ->execute([$annId, $actorId]);
 
 } catch (Throwable $e) {
     ms_json(['success' => false, 'message' => 'Failed to create announcement.', 'detail' => $e->getMessage()], 500);
@@ -60,7 +64,7 @@ try {
     $allUsers = $authPdo->query(
         "SELECT id FROM users WHERE is_active = 1"
     )->fetchAll();
-    $userIds = array_column($allUsers, 'id');
+    $userIds = array_values(array_filter(array_column($allUsers, 'id'), fn($id) => (int)$id !== (int)$actorId));
 
     $catLabels = [
         'laboratory_advisory' => 'Laboratory Advisory',

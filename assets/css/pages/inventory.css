@@ -1,0 +1,126 @@
+/* S.P.O.T.-IT — Inventory Monitor logbook (pages/inventory-monitor.php) */
+.inv-page { max-width: 1240px; }
+.inv-export-btn {
+  height: 40px; padding: 0 16px; border: 0; border-radius: 12px; cursor: pointer;
+  background: var(--green-dark); color: #fff; font-family: var(--font-body); font-weight: 700; font-size: .88rem;
+}
+.inv-export-btn:hover { background: var(--green-main); }
+
+/* Room cards (shared .rl-* look from room-list.css) */
+.inv-lead { margin: 0; color: var(--text-muted); font-size: .95rem; }
+.inv-rooms { margin-bottom: 40px; }
+.inv-room-card { text-decoration: none; color: inherit; }
+.inv-room-card:hover { color: inherit; border-color: var(--green-main); }
+
+/* Section headings */
+.inv-sec-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.inv-sec-title { font-family: var(--font-heading); font-size: 1.15rem; font-weight: 600; margin: 0; color: var(--text-primary); }
+.inv-sec-title span { font-family: var(--font-body); font-size: .86rem; font-weight: 500; color: var(--text-dim); margin-left: 6px; }
+.inv-link { font-size: .86rem; font-weight: 700; color: var(--green-main); text-decoration: none; }
+.inv-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+/* Equipment status of the chosen room */
+.inv-equip { margin-bottom: 24px; scroll-margin-top: 80px; }
+.inv-equip-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); background: var(--bg-surface); border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
+.inv-equip-cam { padding: 14px 18px 8px; border-top: 3px solid var(--border-mid); }
+.inv-equip-cam + .inv-equip-cam { box-shadow: inset 1px 0 0 var(--border); }
+.inv-equip-cam-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
+.inv-cam.is-l, .inv-cam.is-r, .inv-cam.is-one { background: var(--bg-base); color: var(--text-muted); border: 1px solid var(--border); }
+.inv-src { display: inline-flex; align-items: center; gap: 6px; font-size: .78rem; color: var(--text-dim); }
+.inv-src .dot.is-live { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+.inv-equip-list { list-style: none; margin: 0; padding: 0; }
+.inv-equip-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0; border-top: 1px solid var(--border); }
+.inv-eq-name { font-size: .9rem; font-weight: 600; color: var(--text-primary); }
+.inv-eq-name code { display: block; font-family: var(--font-mono); font-size: .76rem; font-weight: 400; color: var(--text-dim); }
+.inv-eq-state { display: inline-flex; align-items: center; gap: 6px; font-size: .84rem; font-weight: 700; white-space: nowrap; }
+.inv-eq-state .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.inv-eq-state small { font-weight: 500; color: var(--text-dim); margin-left: 2px; }
+.inv-eq-state.tone-ok    { color: var(--ok); }          /* present */
+.inv-eq-state.tone-warn  { color: #b45309; }           /* checking / potentially lost */
+.inv-eq-state.tone-info  { color: var(--info); }        /* occluded */
+.inv-eq-state.tone-alert { color: var(--alert); }       /* missing */
+.inv-eq-state.tone-muted { color: var(--text-dim); font-weight: 500; }
+
+.inv-equip-empty { padding: 8px 0 12px; }
+.inv-equip-empty a { color: var(--green-main); font-weight: 700; }
+@media (max-width: 640px) { .inv-equip-cam + .inv-equip-cam { box-shadow: inset 0 1px 0 var(--border); } }
+
+.inv-filters {
+  display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; padding: 12px 16px; margin-bottom: 12px;
+  background: var(--bg-surface); border: 1px solid var(--border); border-radius: 14px;
+}
+.inv-filters label, .inv-export-room { display: flex; flex-direction: column; gap: 4px; margin: 0; }
+.inv-filters label > span, .inv-export-room > span { font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: var(--tracking-label); color: var(--text-dim); }
+.inv-filters select, .inv-filters input, .inv-export select {
+  min-width: 170px; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--border-mid);
+  background: var(--bg-base); font-family: var(--font-body); font-size: .9rem; font-weight: 600; color: var(--text-primary);
+}
+.inv-count { margin-left: auto; font-size: .86rem; color: var(--text-dim); align-self: center; }
+
+.inv-table-wrap { background: var(--bg-surface); border: 1px solid var(--border); border-radius: 14px; overflow-x: auto; }
+.inv-table { width: 100%; border-collapse: collapse; font-size: .92rem; }
+.inv-table th {
+  text-align: left; padding: 12px 14px; font-size: .74rem; font-weight: 700; text-transform: uppercase;
+  letter-spacing: var(--tracking-label); color: var(--text-dim); border-bottom: 1px solid var(--border); background: var(--bg-base);
+}
+.inv-table td { padding: 12px 14px; border-bottom: 1px solid var(--border); vertical-align: middle; color: var(--text-primary); }
+.inv-table tr:last-child td { border-bottom: 0; }
+.inv-table tbody tr:hover td { background: var(--green-pale); }
+.inv-when { font-weight: 600; }
+.inv-sub { font-size: .82rem; color: var(--text-dim); }
+.inv-room { font-family: var(--font-mono); font-size: .85rem; background: var(--green-pale); color: var(--green-dark); padding: 2px 8px; border-radius: 6px; }
+.inv-snap {
+  border: 1px solid var(--border-mid); background: var(--bg-surface); border-radius: 8px; padding: 3px 9px;
+  font-size: .8rem; font-weight: 600; color: var(--text-muted); cursor: pointer; margin-right: 4px;
+}
+.inv-snap:hover { border-color: var(--green-main); color: var(--green-dark); }
+.inv-empty { text-align: center; padding: 36px !important; color: var(--text-dim) !important; }
+.inv-empty i { margin-right: 6px; }
+
+.inv-export fieldset { border: 1px solid var(--border); border-radius: 12px; padding: 10px 14px 12px; margin-bottom: 12px; }
+.inv-export legend { font-size: .78rem; font-weight: 700; color: var(--text-dim); padding: 0 6px; width: auto; float: none; margin: 0; text-transform: uppercase; letter-spacing: var(--tracking-label); }
+.inv-export fieldset label { display: inline-flex; align-items: center; gap: 6px; margin: 4px 14px 4px 0; font-size: .92rem; color: var(--text-primary); cursor: pointer; }
+.inv-export input[type=checkbox], .inv-export input[type=radio] { accent-color: var(--green-main); }
+.inv-export input[type=date] { display: block; margin-top: 8px; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--border-mid); }
+.inv-export input[type=date][hidden] { display: none; }
+.inv-export-room { margin-bottom: 10px; }
+.inv-export-note { font-size: .84rem; color: var(--text-dim); }
+
+/* Camera chip: neutral grey for every camera */
+.inv-cam { display: inline-block; padding: 1px 7px; border-radius: 5px; font-family: var(--font-mono); font-size: .72rem; white-space: nowrap; }
+
+@media (max-width: 640px) {
+  .topbar-sub { display: none; }
+  .inv-export-btn { width: 40px; padding: 0; font-size: 0; }
+  .inv-export-btn i { font-size: 1rem; }
+}
+
+/* One room's page */
+.inv-lead { margin: 0 0 12px; }
+.inv-crumbs { display: flex; align-items: center; gap: 8px; font-size: .84rem; color: var(--text-dim); margin-bottom: 12px; }
+.inv-crumbs a { color: var(--green-main); font-weight: 700; text-decoration: none; }
+.inv-crumbs a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.inv-crumbs [aria-current] { font-family: var(--font-mono); color: var(--text-primary); }
+.inv-room-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
+.inv-room-name { font-family: var(--font-heading); font-size: 1.7rem; font-weight: 600; line-height: 1.1; margin: 0 0 6px; color: var(--text-primary); }
+.inv-room-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: .86rem; color: var(--text-dim); }
+.inv-room-meta .sep { color: var(--border-mid); }
+
+/* Evidence previews (Snapshot A / B) */
+.inv-thumbs { display: flex; gap: 6px; }
+.inv-thumb {
+  position: relative; display: block; width: 88px; height: 50px; padding: 0; overflow: hidden; cursor: zoom-in;
+  border: 1px solid var(--border-mid); border-radius: 7px; background: var(--bg-base);
+}
+.inv-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.inv-thumb:hover { border-color: var(--green-main); }
+.inv-thumb span {
+  position: absolute; left: 4px; bottom: 4px; padding: 0 5px; border-radius: 4px;
+  font-size: .64rem; font-weight: 700; color: #fff; background: rgba(0,0,0,.6);
+}
+.inv-thumb.is-broken img { display: none; }
+.inv-thumb.is-broken::after { content: 'Image missing'; display: flex; align-items: center; justify-content: center; height: 100%; font-size: .68rem; color: var(--text-dim); }
+
+/* Room cards and the all-rooms event log kept clearly apart. */
+.inv-rooms ~ .inv-log { border-top: 1px solid var(--border-mid); padding-top: 26px; }
+.inv-room-head .pg-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }

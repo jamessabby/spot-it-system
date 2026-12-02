@@ -6,12 +6,6 @@
  * POST (multipart), API-key authenticated. Called by main.py after it executes
  * a queued `capture_baseline` command.
  *
- * WHY CAPTURE BASELINE WORKS BACKWARDS NOW
- * auth/capture_frame.php used to shell out to ffmpeg and pull a frame straight
- * off rtsp://192.168.x.x. That works on XAMPP, where the web server sits in the
- * same room as the camera. It cannot work from a hosted server: that address is
- * private to the lab network and unreachable from the internet.
- *
  * So the flow inverts. The admin clicks Capture Baseline, capture_frame.php
  * queues a command, the detector sees it on its next poll, grabs a frame from
  * the camera it CAN reach, and posts it here. Same button, same result, one
@@ -74,7 +68,7 @@ if (!$refOk || !$copyOk) {
     http_response_code(500);
     echo json_encode([
         'success' => false,
-        'message' => 'Could not store baseline (check write permissions on photos/ and uploads/snapshots/).',
+        'message' => 'Could not store baseline (check write permissions on data/baselines/ and uploads/snapshots/).',
     ]);
     exit();
 }
@@ -83,7 +77,7 @@ if (!$refOk || !$copyOk) {
 // so the staleness warning in the ROI editor has something to measure against.
 try {
     $monitorPdo->prepare("UPDATE rooms SET last_calibrated = NOW() WHERE room_id = ?")
-               ->execute([$roomId]);
+               ->execute([detector_parse_key($roomId)[0]]);   // camera-2 key -> its room
 } catch (Throwable $e) {
     // A missing rooms row must not lose us a valid baseline — the files are the
     // thing that actually matters to detection.

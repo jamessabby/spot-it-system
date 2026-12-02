@@ -31,3 +31,30 @@ function getUserDB(): PDO {
     }
     return $pdo;
 }
+
+/** Profile photo paths (uploads/avatars/...) for a list of user ids: [user_id => path]. */
+function up_profile_photos(PDO $pdo, array $ids): array
+{
+    $ids = array_values(array_unique(array_filter(array_map('intval', $ids))));
+    if (!$ids) return [];
+    $st = $pdo->prepare("SELECT user_id, profile_pic FROM user_profiles WHERE user_id IN (" . implode(',', array_fill(0, count($ids), '?')) . ") AND profile_pic IS NOT NULL");
+    $st->execute($ids);
+    $out = [];
+    foreach ($st as $r) if (preg_match('#^uploads/avatars/[A-Za-z0-9_.-]+$#', (string)$r['profile_pic'])) $out[(int)$r['user_id']] = $r['profile_pic'];
+    return $out;
+}
+
+/** Of these accounts, the ones that switched off "Show me in Online now" (Settings > Privacy). */
+function up_hidden_online(PDO $pdo, array $ids): array
+{
+    $ids = array_values(array_unique(array_filter(array_map('intval', $ids))));
+    if (!$ids) return [];
+    $st = $pdo->prepare("SELECT user_id, settings_json FROM user_settings WHERE user_id IN (" . implode(',', array_fill(0, count($ids), '?')) . ")");
+    $st->execute($ids);
+    $out = [];
+    foreach ($st as $r) {
+        $s = json_decode((string)$r['settings_json'], true);
+        if (is_array($s) && array_key_exists('privacy_show_status', $s) && !$s['privacy_show_status']) $out[] = (int)$r['user_id'];
+    }
+    return $out;
+}

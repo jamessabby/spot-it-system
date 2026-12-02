@@ -1,0 +1,32 @@
+[
+    {
+        "label": "R_TOOLBOX_1",
+        "tier": "tier2",
+        "x": 592,
+        "y": 4,
+        "w": 311,
+        "h": 205,
+        "frame_w": 1152,
+        "frame_h": 648
+    },
+    {
+        "label": "R_CUBE_1",
+        "tier": "tier2",
+        "x": 617,
+        "y": 326,
+        "w": 76,
+        "h": 80,
+        "frame_w": 1152,
+        "frame_h": 648
+    },
+    {
+        "label": "R_TUMBLER_1",
+        "tier": "tier2",
+        "x": 934,
+        "y": 258,
+        "w": 145,
+        "h": 175,
+        "frame_w": 1152,
+        "frame_h": 648
+    }
+]

@@ -19,7 +19,7 @@ session_write_close();
 
 try {
     // Determine target room_id
-    $mode_file = __DIR__ . '/../detection_mode.json';
+    $mode_file = __DIR__ . '/../data/detection_mode.json';
     $mdata = [];
     if (file_exists($mode_file)) {
         $mdata = json_decode(file_get_contents($mode_file), true) ?: [];
@@ -44,7 +44,7 @@ try {
     $baselineCount = $room ? (int)$room['baseline_count'] : 0;
     
     // Check if rois.json is loaded for this room
-    $roi_file = __DIR__ . '/../rois.json';
+    $roi_file = __DIR__ . '/../data/rois/DESK.json';
     if ($roomId === 'DESK' && file_exists($roi_file)) {
         $rois = json_decode(file_get_contents($roi_file), true);
         if (is_array($rois) && count($rois) > 0) {
@@ -56,22 +56,12 @@ try {
     $isProduction = ($mdata['mode'] ?? 'testing') === 'production';
     $timerMode    = $mdata['timer_mode'] ?? 'testing_speed';
 
-    // 1. Sync real-time physical camera presence
-    $roi_state_file = __DIR__ . '/../photos/live_roi_state.json';
-    if (file_exists($roi_state_file)) {
-        $live_state = json_decode(file_get_contents($roi_state_file), true);
-        if (is_array($live_state) && !$isProduction && $trackingMode === 'registered') {
-            foreach ($live_state as $zone_name => $zdata) {
-                if (empty($zdata['is_missing'])) {
-                    $monitorPdo->prepare("
-                        UPDATE detections 
-                        SET status = 'recovered', updated_at = NOW() 
-                        WHERE room_id = ? AND object_zone = ? AND status IN ('pending', 'potential', 'confirmed_missing')
-                    ")->execute([$roomId, $zone_name]);
-                }
-            }
-        }
-    }
+    // Read-only. Alerts are closed by the detector itself (ingest_detection.php
+    // action=item_recovered: confirmed back for RECOVER_CONFIRM_SEC, with a log line and
+    // the "item back" Snapshot B) or by staff. This endpoint used to close every open
+    // alert whose zone was not "missing" in the live state file at the moment of a poll,
+    // which includes OCCLUDED (a hand or a person over the empty spot): alerts closed
+    // seconds after opening, with no log and no snapshot (MLH304 field test, 2026-12-01).
 
     // 2. Fetch active detections for the room
     $detStmt = $monitorPdo->prepare("
@@ -90,46 +80,21 @@ try {
     }
     $activeDeviation = !empty($activeDets) ? $activeDets[0] : null;
 
-    // 3. Compute Confusion Matrix & Live Classification Report Metrics
-    $tp = 0; $tn = 0; $fp = 0; $fn = 0;
-    try {
-        $trialsStmt = $monitorPdo->query("SELECT classification, COUNT(*) as qty FROM accuracy_trials GROUP BY classification");
-        if ($trialsStmt) {
-            foreach ($trialsStmt->fetchAll() as $row) {
-                if ($row['classification'] === 'TP') $tp += (int)$row['qty'];
-                elseif ($row['classification'] === 'TN') $tn += (int)$row['qty'];
-                elseif ($row['classification'] === 'FP') $fp += (int)$row['qty'];
-                elseif ($row['classification'] === 'FN') $fn += (int)$row['qty'];
-            }
-        }
-    } catch (Throwable $e) {
-        // Table may not exist yet on fresh unmigrated DB
+    // 3. Measured accuracy = this room's recorded test trials only.
+    // Live detections are never counted as results: only recorded trials are a
+    // measurement. No trials -> accuracy null ("no trials yet").
+    $camCount = (int)($room['camera_count'] ?? 1) === 2 ? 2 : 1;
+    $trialsAll = ms_trial_accuracy($monitorPdo, $roomId);
+    [$tp, $tn, $fp, $fn] = [$trialsAll['TP'], $trialsAll['TN'], $trialsAll['FP'], $trialsAll['FN']];
+    $totalTrials = $trialsAll['total'];
+    $accuracy  = $trialsAll['accuracy'];
+    $precision = ($tp + $fp) > 0 ? round(($tp / ($tp + $fp)) * 100, 1) : null;
+    $recall    = ($tp + $fn) > 0 ? round(($tp / ($tp + $fn)) * 100, 1) : null;
+    $f1        = ($precision && $recall) ? round(2 * (($precision * $recall) / ($precision + $recall)), 1) : null;
+    $trialsByCamera = [];
+    if ($camCount === 2) {
+        foreach ([1, 2] as $cn) $trialsByCamera[$cn] = ms_trial_accuracy($monitorPdo, $roomId, $cn);
     }
-
-    $detCountsStmt = $monitorPdo->prepare("SELECT status, COUNT(*) as qty FROM detections WHERE room_id = ? GROUP BY status");
-    $detCountsStmt->execute([$roomId]);
-    foreach ($detCountsStmt->fetchAll() as $dc) {
-        $st = $dc['status'];
-        $qty = (int)$dc['qty'];
-        if ($st === 'confirmed_missing' || $st === 'recovered' || $st === 'pending' || $st === 'potential') {
-            $tp += $qty;
-        } elseif ($st === 'dismissed') {
-            $fp += $qty;
-        }
-    }
-
-    // Default baseline TN boost for untouched items
-    if ($tp == 0 && $fp == 0 && $fn == 0 && $tn == 0) {
-        $tn = 100;
-    } else {
-        $tn += 40;
-    }
-
-    $totalTrials = $tp + $tn + $fp + $fn;
-    $accuracy  = $totalTrials > 0 ? round((($tp + $tn) / $totalTrials) * 100, 1) : 100.0;
-    $precision = ($tp + $fp) > 0 ? round(($tp / ($tp + $fp)) * 100, 1) : 100.0;
-    $recall    = ($tp + $fn) > 0 ? round(($tp / ($tp + $fn)) * 100, 1) : 100.0;
-    $f1        = ($precision + $recall) > 0 ? round(2 * (($precision * $recall) / ($precision + $recall)), 1) : 100.0;
 
     // 4. Fetch room detection logs
     $logStmt = $monitorPdo->prepare("
@@ -141,6 +106,14 @@ try {
     ");
     $logStmt->execute([$roomId]);
     $logs = $logStmt->fetchAll();
+    // Which camera raised each event (detections.camera_no, migration 14).
+    foreach ($logs as &$lg) {
+        $cn = (int)($lg['camera_no'] ?? 1) === 2 ? 2 : 1;
+        $lg['camera_no']    = $cn;
+        $lg['camera_side']  = $camCount === 2 ? ($cn === 2 ? 'RIGHT' : 'LEFT') : null;
+        $lg['camera_label'] = $camCount === 2 ? ($cn === 2 ? 'CAM02 · RIGHT' : 'CAM01 · LEFT') : null;
+    }
+    unset($lg);
 
     // 5. Fetch all rooms list for the dropdown
     $allRoomsStmt = $monitorPdo->query("SELECT room_id, room_name, baseline_count, monitoring_status FROM rooms ORDER BY room_id ASC");
@@ -168,6 +141,9 @@ try {
         'recall'            => $recall,
         'f1_score'          => $f1,
         'matrix'            => ['tp' => $tp, 'tn' => $tn, 'fp' => $fp, 'fn' => $fn, 'total' => $totalTrials],
+        'trials_by_camera'  => $trialsByCamera,
+        'trials_recent'     => ms_room_trials($monitorPdo, $roomId, 8),
+        'camera_count'      => $camCount,
         'logs'              => $logs,
         'all_rooms'         => $allRooms
     ]);

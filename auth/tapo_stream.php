@@ -115,20 +115,10 @@ $rtsp = "rtsp://{$cam['user']}:{$cam['pass']}@{$cam['ip']}:554/{$quality}";
 if ($action === 'status') {
     header('Content-Type: application/json');
 
-    // BUG FIXED: this used to ONLY do a raw TCP probe to the camera itself,
-    // so the badge showed "ONLINE" as long as the physical Tapo camera was
-    // powered on — completely independent of whether main.py was actually
-    // running and producing new frames. That's why the feed sat frozen for
-    // 30+ minutes while the UI kept saying ONLINE.
+    // Online means the detector is producing new frames, not merely that the
+    // camera answers on the network: a powered camera with a stopped detector
+    // would otherwise show ONLINE over a frozen feed.
     //
-    // For any room main.py exports a local live_{room}.jpg for (currently
-    // DESK), the freshness of that file IS the real signal: if main.py has
-    // written a frame in the last few seconds, the pipeline is genuinely
-    // alive. If it hasn't, main.py has crashed, hung, or was never started —
-    // report that plainly instead of pretending the feed is fine.
-    // WEB-07: the file's mtime is not evidence of a live camera — main.py
-    // rewrites it every loop, including with a frozen frame after the camera
-    // stops. Prefer the detector's own report (age of its last NEW frame).
     $health = detector_health($roomId);
     if ($health['last_seen'] !== null) {
         $map = ['LIVE' => 'online', 'RECONNECTING' => 'reconnecting'];

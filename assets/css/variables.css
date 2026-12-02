@@ -1,104 +1,102 @@
+@import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Atkinson+Hyperlegible+Next:ital,wght@0,300..800;1,400&family=DM+Mono:wght@400;500&display=swap');
+
 /* ============================================================
    S.P.O.T.-IT — Design Tokens (variables.css)
    Imported by every page CSS. Never put page-specific rules here.
    ============================================================ */
 
+/* Fonts are loaded here once so every stylesheet that imports this file
+   gets them, whether or not the page has its own <link>. */
 :root {
-  /* Brand palette — DLSU-D green */
-  --green-dark:    #003d20;
-  --green-main:    #005631;
-  --green-mid:     #007a45;
-  --green-dim:     #2d8c5e;
+  /* Brand palette — DLSU-D green, softened (Ikot-When reference) */
+  --green-dark:    #1a4d2e;
+  --green-main:    #2e7d52;
+  --green-mid:     #3a9465;
+  --green-dim:     #6b8f74;
   --green-pale:    #e8f5ee;
-  --green-glow:    rgba(0, 86, 49, .07);
+  --green-glow:    rgba(46, 125, 82, .08);
 
   /* Surface */
-  --bg-base:       #f0f4f2;
+  --bg-base:       #f4f7f5;
   --bg-surface:    #ffffff;
   --bg-card:       #ffffff;
-  --bg-input:      #f7faf8;
-  --bg-sidebar:    #ffffff;
+  --bg-input:      #f8fbf9;
+  --bg-sidebar:    #f3faf5;   /* a faint green instead of pure white */
+  --bg-nav:        #f3faf5;   /* sidebar, app top bar and public nav bar share it */
+  /* Faint darker-green fade on top of --bg-nav (sidebar: downwards, top bars: to the right). */
+  --nav-grad-side: linear-gradient(180deg, #f3faf5 0%, #dcefe2 100%);
+  --nav-grad-top:  linear-gradient(90deg,  #f3faf5 0%, #dcefe2 100%);
+  /* Sidebar buttons: a faint raised (bevel) look, and a clearly darker hover. */
+  --nav-btn-bg:     rgba(255, 255, 255, .45);
+  --nav-btn-hover:  #cfe7d7;
+  --nav-card-end:   #edf6f0;   /* name card gradient end */
+  --nav-btn-bevel:  inset 0 1px 0 rgba(255, 255, 255, .85), inset 0 -1px 0 rgba(26, 77, 46, .10), 0 1px 2px rgba(26, 77, 46, .08);
+  --nav-btn-bevel-active: inset 0 1px 0 rgba(255, 255, 255, .22), inset 0 -2px 0 rgba(0, 0, 0, .16), 0 2px 5px rgba(26, 77, 46, .28);
 
   /* Borders */
-  --border:        rgba(0, 0, 0, .08);
-  --border-mid:    rgba(0, 0, 0, .12);
-  --border-focus:  rgba(0, 86, 49, .5);
+  --border:        #d4e8da;
+  --border-mid:    #b8dfc7;
+  --border-focus:  rgba(46, 125, 82, .55);
 
   /* Text */
-  --text-primary:  #1a2e23;
-  --text-muted:    #556b60;
-  --text-dim:      #94aaa0;
+  --text-primary:  #1a2e1f;
+  --text-muted:    #4a6b54;
+  --text-dim:      #6b8f74;
 
   /* Status */
-  --ok:            #00a152;
-  --ok-bg:         #e6f7ee;
-  --ok-border:     rgba(0, 161, 82, .25);
-  --warn:          #e67e00;
-  --warn-bg:       #fff4e0;
-  --warn-border:   rgba(230, 126, 0, .25);
-  --alert:         #d0021b;
-  --alert-bg:      #fdecea;
-  --alert-border:  rgba(208, 2, 27, .2);
-  --info:          #1a6ab5;
-  --info-bg:       #e8f0fb;
+  --ok:            #16a34a;
+  --ok-bg:         #e8f5ee;
+  --ok-border:     rgba(22, 163, 74, .25);
+  --warn:          #d97706;
+  --warn-bg:       #fff8e1;
+  --warn-border:   rgba(217, 119, 6, .25);
+  --alert:         #dc2626;
+  --alert-bg:      #fef2f2;
+  --alert-border:  rgba(220, 38, 38, .22);
+  --info:          #1d4ed8;
+  --info-bg:       #eff6ff;
 
-  /* Typography */
-  --font-display:  'Outfit', sans-serif;
-  --font-body:     'Plus Jakarta Sans', sans-serif;
-  --font-mono:     'JetBrains Mono', monospace;
+  /* Typography (adviser feedback: fonts looked AI-generic). Fraunces = headings/numbers: a soft, formal serif. Atkinson Hyperlegible Next = body: designed by the Braille Institute for low eye strain, rarely seen in templates. DM Mono = data. */
+  /* --font-display is used by ~200 older rules for small labels and buttons, where a
+     serif hurts legibility, so it now points at the body face. Real headings use
+     --font-heading (applied in components/components.css). */
+  --font-heading:  'Fraunces', Georgia, serif;
+  --font-display:  'Atkinson Hyperlegible Next', sans-serif;
+  --font-body:     'Atkinson Hyperlegible Next', sans-serif;
+  --font-mono:     'DM Mono', monospace;
+  --tracking-label: .03em;   /* uppercase labels: never wider than this */
+
+  /* Type scale */
+  --fs-xs:   .72rem;
+  --fs-sm:   .8rem;
+  --fs-base: .875rem;
+  --fs-md:   1rem;
+  --fs-lg:   1.25rem;
+  --fs-xl:   1.6rem;
+
+  /* Spacing scale */
+  --sp-1: 4px;  --sp-2: 8px;  --sp-3: 12px; --sp-4: 16px;
+  --sp-5: 20px; --sp-6: 24px; --sp-8: 32px;
 
   /* Radii */
   --radius-sm:     8px;
   --radius:        12px;
-  --radius-lg:     18px;
-  --radius-xl:     24px;
+  --radius-lg:     14px;
+  --radius-xl:     20px;
 
-  /* Shadows */
-  --shadow-sm:     0 1px 4px rgba(0,0,0,.05), 0 4px 12px rgba(0,0,0,.04);
-  --shadow-md:     0 4px 16px rgba(0,0,0,.07), 0 12px 32px rgba(0,0,0,.05);
-  --shadow-lg:     0 8px 32px rgba(0,0,0,.10), 0 24px 64px rgba(0,0,0,.07);
+  /* Shadows — flat by default; depth only where something floats */
+  --shadow-sm:     0 1px 2px rgba(26, 46, 31, .04);
+  --shadow-md:     0 6px 20px rgba(26, 46, 31, .08);
+  --shadow-lg:     0 16px 48px rgba(26, 46, 31, .16);
 
   /* Transitions */
-  --transition:    .22s cubic-bezier(.4, 0, .2, 1);
+  --transition:    .18s ease;
 
-  /* Sidebar */
-  --sidebar-w:     240px;
-  --topbar-h:      56px;
+  /* Shell */
+  --sidebar-w:     232px;
+  --topbar-h:      60px;
 }
 
-/* ── Dark Theme ──────────────────────────────────────────────────────────── */
-[data-theme="dark"] {
-  --green-main:    #00b36b;
-  --green-mid:     #00cc7a;
-  --green-dim:     #00804d;
-  --green-pale:    #0d261a;
-  --green-glow:    rgba(0, 200, 120, .08);
-
-  --bg-base:       #0b1310;
-  --bg-surface:    #111d18;
-  --bg-card:       #16241e;
-  --bg-input:      #111d18;
-  --bg-sidebar:    #0f1a15;
-
-  --border:        rgba(255, 255, 255, .07);
-  --border-mid:    rgba(255, 255, 255, .12);
-  --border-focus:  rgba(0, 200, 120, .5);
-
-  --text-primary:  #e6f0eb;
-  --text-muted:    #94aaa0;
-  --text-dim:      #4a6458;
-
-  --ok:            #00cc7a;
-  --ok-bg:         #0d261a;
-  --warn-bg:       #2a1a00;
-  --alert:         #ff4d4d;
-  --alert-bg:      #2a0a0a;
-  --info-bg:       #0a1a30;
-
-  --shadow-sm:     0 1px 4px rgba(0,0,0,.4),  0 4px 12px rgba(0,0,0,.3);
-  --shadow-md:     0 4px 16px rgba(0,0,0,.5), 0 12px 32px rgba(0,0,0,.4);
-  --shadow-lg:     0 8px 32px rgba(0,0,0,.6), 0 24px 64px rgba(0,0,0,.5);
-}
 
 /* ── Global resets ───────────────────────────────────────────────────────── */
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }

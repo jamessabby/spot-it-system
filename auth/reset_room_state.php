@@ -1,59 +1,51 @@
 <?php
 /**
- * auth/reset_room_state.php
- * POST: Reset state for a specific production room (not DESK sandbox).
- * Clears ROI zones in registered_lab_items, detection logs, and resets rooms.baseline_count.
+ * S.P.O.T.-IT — Clear one camera's zones
+ * auth/reset_room_state.php   POST room_id, camera (1|2), CSRF, admin only
+ *
+ * Camera Setup's "Clear zones": removes the registered zones of ONE camera
+ * (registered_lab_items rows with that camera_no, and its data/rois file), so the
+ * admin can draw them again. Detection history and logs are KEPT: they are the
+ * record of what the system detected. The action itself is logged.
  */
 require_once __DIR__ . '/service_bootstrap.php';
+require_once __DIR__ . '/detector_state.php';
 header('Content-Type: application/json; charset=utf-8');
 
-if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-    ms_json(['success' => false, 'message' => 'POST required'], 405);
-}
-
-if (($_SESSION['user_role'] ?? '') !== 'admin') {
-    ms_json(['success' => false, 'message' => 'Admin role required'], 403);
-}
-
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') ms_json(['success' => false, 'message' => 'POST required'], 405);
+if (($_SESSION['user_role'] ?? '') !== 'admin') ms_json(['success' => false, 'message' => 'Admin role required'], 403);
 spotit_require_csrf();
 
-$roomId = strtoupper(trim($_POST['room_id'] ?? ''));
-if ($roomId === '' || $roomId === 'DESK') {
-    ms_json(['success' => false, 'message' => 'Invalid room_id. Use reset_system_state.php for the DESK sandbox.'], 400);
-}
+$roomId = strtoupper(trim((string)($_POST['room_id'] ?? '')));
+if (!preg_match('/^[A-Z0-9_]{1,20}$/', $roomId) || $roomId === 'DESK') ms_json(['success' => false, 'message' => 'Invalid room_id.'], 400);
+$camera = (int)($_POST['camera'] ?? 1) === 2 ? 2 : 1;
+$key    = detector_key($roomId, $camera);
 
 try {
-    // 1. Clear ROI zones from DB for this room
-    try { $monitorPdo->prepare("DELETE FROM registered_lab_items WHERE room_id = ?")->execute([$roomId]); } catch (Throwable $t) {}
+    $del = $monitorPdo->prepare("DELETE FROM registered_lab_items WHERE room_id = ? AND camera_no = ?");
+    $del->execute([$roomId, $camera]);
+    $removed = $del->rowCount();
 
-    // 2. Clear detection logs for this room
-    try { $monitorPdo->prepare("DELETE FROM detections WHERE room_id = ?")->execute([$roomId]); } catch (Throwable $t) {}
-    try { $monitorPdo->prepare("DELETE FROM monitoring_logs WHERE room_id = ?")->execute([$roomId]); } catch (Throwable $t) {}
-    try { $monitorPdo->prepare("DELETE FROM recalibrations WHERE room_id = ?")->execute([$roomId]); } catch (Throwable $t) {}
+    $left = $monitorPdo->prepare("SELECT COUNT(*) FROM registered_lab_items WHERE room_id = ? AND is_active = 1");
+    $left->execute([$roomId]);
+    $monitorPdo->prepare("UPDATE rooms SET baseline_count = ? WHERE room_id = ?")->execute([(int)$left->fetchColumn(), $roomId]);
 
-    // 3. Reset baseline_count and monitoring_status for this room
-    try { $monitorPdo->prepare("UPDATE rooms SET baseline_count = 0, monitoring_status = 'active' WHERE room_id = ?")->execute([$roomId]); } catch (Throwable $t) {}
+    @file_put_contents(detector_roi_file($key), json_encode([], JSON_PRETTY_PRINT));
 
-    // 4. Clear room-specific ROI JSON file
-    $roiFile = __DIR__ . "/../rois_{$roomId}.json";
-    @file_put_contents($roiFile, json_encode([], JSON_PRETTY_PRINT));
+    // Tell that room's detector to reload its zones.
+    $modeFile = detector_mode_file();
+    $mode = is_file($modeFile) ? (json_decode((string)file_get_contents($modeFile), true) ?: []) : [];
+    $mode['reset_rois'] = true;
+    $mode['reset_paused'] = true;
+    $mode['reset_timestamp'] = time();
+    $mode = detector_tag_signal($mode, 'reset', $roomId);
+    $mode['updated_at'] = date('Y-m-d H:i:s');
+    @file_put_contents($modeFile, json_encode($mode, JSON_PRETTY_PRINT));
 
-    // 5. Signal main.py to reload
-    $modeFile = __DIR__ . '/../detection_mode.json';
-    $modeData = [];
-    if (file_exists($modeFile)) {
-        $modeData = json_decode(file_get_contents($modeFile), true) ?: [];
-    }
-    $modeData['reset_paused']    = true;
-    $modeData['reset_rois']      = true;
-    $modeData['reset_timestamp'] = time();
-    $modeData['updated_at']      = date('Y-m-d H:i:s');
-    @file_put_contents($modeFile, json_encode($modeData, JSON_PRETTY_PRINT));
-
-    ms_json([
-        'success' => true,
-        'message' => "Room {$roomId} reset: ROI zones cleared, detection logs deleted, baseline reset to 0."
-    ]);
+    ms_log_action($monitorPdo, $roomId, 'zones_cleared',
+        "{$removed} zone(s) of {$roomId} camera {$camera} cleared by " . ($_SESSION['user_name'] ?? 'admin') . '. Detection history kept.');
+    ms_json(['success' => true, 'message' => "{$removed} zone" . ($removed === 1 ? '' : 's') . ' cleared. Detection history is kept.']);
 } catch (Throwable $e) {
-    ms_json(['success' => false, 'message' => 'Reset error: ' . $e->getMessage()], 500);
+    error_log('[SPOT-IT] reset_room_state: ' . $e->getMessage());
+    ms_json(['success' => false, 'message' => 'Could not clear the zones. Try again.'], 500);
 }

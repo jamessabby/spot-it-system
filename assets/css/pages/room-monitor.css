@@ -1,0 +1,264 @@
+/* room-monitor.css — S.P.O.T.-IT Room Monitor Page */
+
+/* CCTV panel */
+.cctv-panel {
+  aspect-ratio: 4/3; background: #0a1710;
+  position: relative; overflow: hidden;
+  display: flex; align-items: center; justify-content: center;
+  min-height: 200px;
+}
+.cctv-label {
+  position: absolute; top: 10px; left: 12px;
+  font-family: var(--font-mono); font-size: .58rem;
+  color: rgba(100,255,160,.7); z-index: 2;
+}
+.cctv-ts {
+  position: absolute; bottom: 10px; right: 12px;
+  font-family: var(--font-mono); font-size: .56rem;
+  color: rgba(255,255,255,.4); z-index: 2;
+}
+.cctv-motion {
+  position: absolute; top: 10px; right: 12px;
+  font-family: var(--font-display); font-size: .56rem; font-weight: 700;
+  letter-spacing: .03em; padding: 3px 8px; border-radius: 100px;
+  background: rgba(208,2,27,.2); color: #ff8080;
+  border: 1px solid rgba(255,80,80,.2); z-index: 2;
+  display: flex; align-items: center; gap: 4px;
+}
+.cctv-rec {
+  width: 5px; height: 5px; border-radius: 50%; background: #ff4d4d;
+  animation: spotit-blink 1s infinite;
+}
+.cctv-scanline {
+  position: absolute; left: 0; right: 0; height: 1px; z-index: 3;
+  background: linear-gradient(90deg, transparent, rgba(100,255,160,.25), transparent);
+  animation: scanMove 4s linear infinite;
+}
+@keyframes scanMove { from{top:0%} to{top:100%} }
+.cctv-status-alert {
+  position: absolute; bottom: 30px; left: 50%; transform: translateX(-50%);
+  font-family: var(--font-display); font-size: .6rem; font-weight: 700;
+  letter-spacing: .03em; color: #ff8080; background: rgba(208,2,27,.25);
+  border: 1px solid rgba(255,80,80,.3); padding: 4px 12px; border-radius: 100px; z-index: 2;
+  animation: spotit-blink 1.5s ease-in-out infinite; white-space: nowrap;
+}
+
+/* Stage rows */
+.stage-row {
+  display: flex; align-items: flex-start; gap: 10px; padding: 4px 0;
+}
+.stage-r-dot {
+  width: 14px; height: 14px; border-radius: 50%; flex-shrink: 0;
+  background: var(--border); border: 2px solid var(--border-mid); margin-top: 3px;
+  transition: var(--transition);
+}
+.stage-r-dot.warn   { background: var(--warn); border-color: var(--warn); }
+.stage-r-dot.alert  { background: var(--alert); border-color: var(--alert); }
+.stage-r-dot.inactive { background: var(--bg-base); border-color: var(--border); }
+.stage-r-dot.pulse  { animation: pulseDot 1s ease-in-out infinite; }
+@keyframes pulseDot { 0%,100%{box-shadow:0 0 0 0 rgba(208,2,27,.4)} 50%{box-shadow:0 0 0 6px rgba(208,2,27,0)} }
+.stage-row.done .stage-r-dot { background: var(--ok); border-color: var(--ok); }
+.stage-row.done.warn .stage-r-dot { background: var(--warn); border-color: var(--warn); }
+.stage-row.active .stage-r-label { font-weight: 700; color: var(--alert); }
+.stage-row.inactive .stage-r-label { color: var(--text-dim); }
+.stage-r-label { font-size: .8rem; font-weight: 500; color: var(--text-primary); line-height: 1.4; }
+.stage-r-ts    { font-family: var(--font-mono); font-size: .63rem; color: var(--text-dim); margin-top: 2px; }
+.stage-connector {
+  width: 1px; height: 18px; background: var(--border); margin-left: 6px;
+}
+.stage-connector.done { background: var(--ok); }
+
+/* ── Live feed ───────────────────────────────────────────────────
+   One camera: one 16:9 tile. Two cameras: LEFT and RIGHT tiles side by side
+   (.view-both) or one of them on its own (.view-l / .view-r). Display only:
+   both detectors keep running whichever is shown. */
+.rm-feed-card { overflow: hidden; }
+.rm-feed-head { flex-wrap: wrap; gap: 10px; }
+.rm-feed-room { font-family: var(--font-mono); font-size: .8rem; font-weight: 500; color: var(--green-dark); background: var(--green-pale); padding: 1px 8px; border-radius: 6px; margin-left: 4px; }
+.rm-mode-badge { margin-left: 6px; font-size: .62rem; }
+.rm-feed-actions { display: flex; gap: 6px; align-items: center; margin-left: auto; flex-wrap: wrap; }
+.rm-view {
+  display: inline-flex; align-items: center; gap: 7px; margin: 0; height: 32px; padding: 0 4px 0 10px;
+  border: 1px solid var(--border-mid); border-radius: 9px; background: var(--bg-base); color: var(--text-muted); font-size: .8rem;
+}
+.rm-view select {
+  border: 0; background: transparent; color: var(--text-primary); font-family: var(--font-body);
+  font-size: .82rem; font-weight: 700; padding: 4px 4px; cursor: pointer; outline: none;
+}
+.rm-view:focus-within { border-color: var(--green-main); box-shadow: 0 0 0 3px rgba(45,138,78,.15); }
+
+.rm-feeds { display: grid; grid-template-columns: 1fr; gap: 3px; background: #0b0f12; }
+.rm-feeds.is-dual.view-both { grid-template-columns: 1fr 1fr; }
+.rm-feeds.view-l #camVideoBox2, .rm-feeds.view-r #camVideoBox { display: none !important; }
+@media (max-width: 900px) { .rm-feeds.is-dual.view-both { grid-template-columns: 1fr; } }
+.rm-feed {
+  position: relative; background: #000; overflow: hidden; aspect-ratio: 16 / 9; min-height: 200px;
+  display: flex; align-items: center; justify-content: center;
+}
+.rm-feed-hud { position: absolute; top: 10px; left: 10px; z-index: 12; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.rm-feed-hud .badge { font-size: .62rem; padding: 4px 9px; background: rgba(0,0,0,.62); backdrop-filter: blur(4px); }
+.rm-hud-live  { color: #00ff88; border: 1px solid rgba(0,255,136,.3); }
+.rm-hud-live .bdot { background: #00ff88; }
+.rm-hud-timer { color: #ffc107; border: 1px solid rgba(255,193,7,.3); }
+.rm-feed-tools { position: absolute; top: 10px; right: 10px; z-index: 12; display: flex; gap: 6px; align-items: center; }
+.rm-side {
+  padding: 3px 10px; border-radius: 999px; font-size: .66rem; font-weight: 800; letter-spacing: .03em; backdrop-filter: blur(4px);
+}
+.rm-side.is-l { background: rgba(255,214,70,.92); color: #3d2c00; }
+.rm-side.is-r { background: rgba(231,76,60,.92); color: #fff; }
+.rm-fs {
+  width: 30px; height: 30px; border-radius: 8px; border: 1px solid rgba(255,255,255,.22);
+  background: rgba(0,0,0,.55); color: #fff; font-size: .78rem; cursor: pointer; backdrop-filter: blur(4px);
+  display: inline-flex; align-items: center; justify-content: center; transition: background .15s ease;
+}
+.rm-fs:hover, .rm-fs:focus-visible { background: rgba(0,0,0,.8); outline: none; border-color: rgba(255,255,255,.5); }
+.rm-feed:fullscreen .rm-fs i::before { content: "\f066"; }          /* compress icon while full screen */
+.rm-feeds:fullscreen { align-content: center; background: #000; }
+.rm-feeds:fullscreen .rm-feed, .rm-feed:fullscreen { aspect-ratio: auto; max-height: 100vh; }
+.rm-feed:fullscreen { width: 100vw; height: 100vh; }
+.rm-feed-foot {
+  display: flex; align-items: center; gap: 6px; padding: 10px 16px; font-size: .74rem;
+  color: var(--text-dim); background: var(--bg-base); border-top: 1px solid var(--border);
+}
+.rm-camcount {
+  display: inline-flex; align-items: center; gap: 5px; margin-left: 10px; padding: 2px 9px; border-radius: 999px;
+  font-size: .74rem; font-weight: 700; color: var(--text-muted); background: var(--bg-base); border: 1px solid var(--border);
+}
+.rm-det-switch { height: 38px; padding: 0 12px 0 8px; border: 1px solid var(--border-mid); border-radius: 10px; background: var(--bg-base); }
+.rm-feeds.is-dual.view-both .rm-hud-timer { display: none; }   /* narrow tiles: speed is in the toolbar */
+
+/* ── Room Event Log, camera chips ───────────────── */
+.rm-log-more { margin-left: auto; font-size: .76rem; font-weight: 600; color: var(--green-main); text-decoration: none; }
+.rm-log-more:hover { text-decoration: underline; }
+.rm-log-filters { display: flex; gap: 6px; padding: 10px 12px 4px; flex-wrap: wrap; }
+.rm-log-filters select {
+  flex: 1; min-width: 120px; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--border-mid);
+  background: var(--bg-surface); color: var(--text-primary); font-family: var(--font-body); font-size: .74rem;
+}
+.rm-log-empty { text-align: center; color: var(--text-dim); font-size: .75rem; padding: 14px; }
+.rm-log-row { padding: 8px 0; border-bottom: 1px solid var(--border); font-size: .76rem; display: flex; flex-direction: column; gap: 4px; }
+.rm-log-main { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.rm-log-id { font-family: var(--font-mono); font-size: .68rem; color: var(--text-dim); }
+.rm-log-meta { display: flex; align-items: center; gap: 8px; font-size: .66rem; color: var(--text-dim); }
+.rm-log-meta .badge { font-size: .6rem; }
+.rm-log-cam { padding: 1px 7px; border-radius: 999px; font-size: .6rem; font-weight: 700; }
+.rm-log-cam.is-l { background: #fff3c4; color: #6b4b00; }
+.rm-log-cam.is-r { background: #fde2df; color: #9b1c12; }
+.rm-det-chip {
+  padding: 3px 9px; border-radius: 999px; font-size: .62rem; font-weight: 700;
+  background: rgba(0,0,0,.6); color: #cfd6db; border: 1px solid rgba(255,255,255,.2); backdrop-filter: blur(4px);
+}
+.rm-det-chip.is-online   { color: #7dffb2; border-color: rgba(125,255,178,.4); }
+.rm-det-chip.is-starting { color: #ffd479; border-color: rgba(255,212,121,.4); }
+
+/* ══ Room Monitor layout: header panel, video + status, recent activity ══ */
+.rm-page { max-width: 1320px; }
+.rm-sec-title { font-family: var(--font-heading); font-size: 1.02rem; font-weight: 600; margin: 0; color: var(--text-primary); }
+.rm-sec-title i { font-size: .8rem; color: var(--green-main); margin-right: 4px; }
+
+.rm-crumbs { display: flex; align-items: center; gap: 8px; font-size: .84rem; color: var(--text-dim); margin-bottom: 12px; }
+.rm-crumbs a { color: var(--green-main); font-weight: 700; text-decoration: none; }
+.rm-crumbs a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.rm-crumbs [aria-current] { font-family: var(--font-mono); color: var(--text-primary); }
+
+.rm-head {
+  display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap;
+  padding: 18px 20px; margin-bottom: 16px;
+  background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius-lg);
+}
+.rm-head-name { font-family: var(--font-heading); font-size: 1.7rem; font-weight: 600; line-height: 1.1; margin: 0 0 6px; color: var(--text-primary); }
+.rm-head-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: .84rem; color: var(--text-dim); }
+.rm-head-meta .sep { color: var(--border-mid); }
+.rm-head-code { font-family: var(--font-mono); font-size: .8rem; color: var(--green-dark); background: var(--green-pale); padding: 1px 7px; border-radius: 5px; }
+
+.rm-head-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.rm-chip {
+  display: inline-flex; align-items: center; gap: 7px; padding: 3px 11px; border-radius: 999px;
+  font-size: .76rem; font-weight: 700; color: var(--text-muted); background: var(--bg-base); border: 1px solid var(--border);
+  text-transform: none;
+}
+.rm-chip .live-dot { width: 7px; height: 7px; border-radius: 50%; animation: none; }
+.rm-chip.is-paused { color: #b45309; background: var(--warn-bg); border-color: var(--warn-border); }
+.rm-chip.is-paused i { font-size: .6rem; }
+
+.rm-head-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.rm-head-tools .rm-view, .rm-head-tools .rm-det-switch, .rm-head-tools .btn, .rm-head-tools summary.btn { height: 36px; }
+.rm-head-tools .btn { font-size: .8rem; padding: 0 14px; font-family: var(--font-body); display: inline-flex; align-items: center; }
+.rm-head-tools .rl-switch-txt { font-size: .82rem; }
+
+/* "More" now also holds the advanced settings. */
+.rm-more-menu { min-width: 290px; padding: 10px; gap: 6px; }
+.rm-more-label { font-size: .7rem; font-weight: 700; color: var(--text-dim); text-transform: uppercase; letter-spacing: var(--tracking-label); padding: 2px 4px 4px; }
+.rm-more-menu .rm-field { padding: 0 4px 4px; }
+.rm-more-menu .rm-select { max-width: none; width: 100%; min-width: 0; height: 34px; padding: 0 10px; font-size: .82rem; }
+.rm-field-row { display: flex; gap: 6px; }
+.rm-more-menu .rm-field-row .btn { width: 36px; flex: none; justify-content: center; padding: 0; }
+.rm-more-sep { height: 1px; background: var(--border); margin: 4px 0; }
+
+/* Video (≈70%) + status column (≈30%). */
+.rm-grid { display: grid; grid-template-columns: minmax(0, 7fr) minmax(260px, 3fr); gap: 16px; align-items: start; margin-bottom: 16px; }
+.rm-feed-card { background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; }
+.rm-feed-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; }
+.rm-mode-badge { font-size: .7rem; font-weight: 700; color: var(--info); background: var(--info-bg); padding: 2px 8px; border-radius: 999px; margin: 0; }
+.rm-fs-all { margin-left: auto; font-size: .78rem !important; padding: 5px 12px !important; font-family: var(--font-body) !important; }
+
+.rm-side-col { display: flex; flex-direction: column; gap: 16px; }
+.rm-panel { background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 14px 16px; }
+.rm-status { margin: 10px 0 0; }
+.rm-status > div { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 9px 0; border-top: 1px solid var(--border); }
+.rm-status dt { font-size: .84rem; font-weight: 500; color: var(--text-muted); }
+.rm-status dd { margin: 0; font-family: var(--font-mono); font-size: .92rem; font-weight: 500; color: var(--text-primary); }
+.rm-status dd.is-hot { color: var(--alert); font-weight: 700; }
+.rm-status-pill { display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-body); font-size: .78rem; font-weight: 700; padding: 2px 10px; border-radius: 999px; background: var(--ok-bg); color: var(--ok); }
+.rm-status-pill::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.rm-status-pill.tone-warn  { background: var(--warn-bg); color: #b45309; }
+.rm-status-pill.tone-alert { background: var(--alert-bg); color: var(--alert); }
+
+.rm-stage summary { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; cursor: pointer; list-style: none; }
+.rm-stage summary::-webkit-details-marker { display: none; }
+.rm-stage summary::after { content: '\f078'; font-family: 'Font Awesome 6 Free'; font-weight: 900; font-size: .65rem; color: var(--text-dim); transition: transform var(--transition); }
+.rm-stage[open] summary::after { transform: rotate(180deg); }
+.rm-stage-sum { margin-left: auto; font-size: .76rem; color: var(--text-dim); }
+.rm-stage-steps { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.rm-stage-step { display: flex; gap: 10px; align-items: flex-start; }
+.rm-stage-dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 4px; flex: none; }
+.rm-stage-step b { display: block; font-size: .82rem; font-weight: 700; color: var(--text-primary); }
+.rm-stage-step small { font-size: .74rem; color: var(--text-dim); }
+
+/* Recent activity: full width, five rows. */
+.rm-recent { background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 14px 16px 6px; }
+.rm-recent-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 6px; }
+.rm-log-more { font-size: .82rem; font-weight: 700; }
+.rm-recent-list { list-style: none; margin: 0; padding: 0; }
+.rm-recent-list li {
+  display: grid; grid-template-columns: 130px minmax(0, 1fr) 170px 160px; align-items: center; gap: 12px;
+  padding: 10px 0; border-top: 1px solid var(--border); font-size: .86rem;
+}
+.rm-recent-list code { font-family: var(--font-mono); font-size: .84rem; color: var(--text-primary); overflow-wrap: anywhere; }
+.rm-recent-list time { font-size: .8rem; color: var(--text-dim); text-align: right; }
+.rm-log-cam { justify-self: start; padding: 2px 8px; border-radius: 6px; font-family: var(--font-mono); font-size: .72rem; font-weight: 500; background: var(--bg-base); color: var(--text-muted); }
+.rm-log-state { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; font-size: .82rem; }
+.rm-log-state .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.rm-log-state.tone-ok { color: var(--ok); }
+.rm-log-state.tone-warn { color: var(--warn); }
+.rm-log-state.tone-alert { color: var(--alert); }
+.rm-log-state.tone-muted { color: var(--text-muted); }
+
+@media (max-width: 1000px) {
+  .rm-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 640px) {
+  .rm-head { padding: 14px; }
+  .rm-head-name { font-size: 1.4rem; }
+  .rm-recent-list li { grid-template-columns: auto 1fr; gap: 4px 10px; }
+  .rm-recent-list time { grid-column: 1 / -1; text-align: left; }
+}
+
+.rm-main-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.rm-field-row select.rm-select { flex: 1; width: auto; min-width: 0; }
+
+.rm-method { display: flex; flex-direction: column; gap: 2px; padding: 2px 0 4px; }
+.rm-method b { font-size: .86rem; color: var(--text-primary); }
+.rm-method a { font-size: .78rem; font-weight: 700; color: var(--green-main); text-decoration: none; }
+.rm-method a:hover { text-decoration: underline; }
+.rm-method a i { font-size: .66rem; }

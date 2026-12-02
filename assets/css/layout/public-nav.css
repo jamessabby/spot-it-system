@@ -1,0 +1,92 @@
+/* =============================================================
+   S.P.O.T.-IT — Public navigation bar (pages/partials/public-nav.php)
+   Used by index, login, signup, forgot-password. Needs variables.css.
+   ============================================================= */
+.pub-nav {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 500;
+  height: 68px; padding: 0 5%;
+  display: flex; align-items: center; gap: 24px;
+  background: var(--bg-nav) var(--nav-grad-top);
+  border-bottom: 1px solid var(--border);
+  box-shadow: 0 1px 0 rgba(26, 77, 46, .03), 0 6px 18px -12px rgba(26, 77, 46, .18);
+  font-family: var(--font-body);
+}
+.pub-brand { display: flex; align-items: center; gap: 11px; text-decoration: none; flex-shrink: 0; }
+.pub-logo {
+  width: 38px; height: 38px; border-radius: 11px;
+  background: var(--green-dark); color: #fff;
+  font-family: var(--font-heading); font-weight: 700; font-size: 1.05rem;
+  display: flex; align-items: center; justify-content: center;
+}
+.pub-logo-img { width: 40px; height: 40px; background: none; border-radius: 0; object-fit: contain; }
+.pub-brand-text { display: flex; flex-direction: column; line-height: 1.1; }
+.pub-name { font-family: var(--font-heading); font-weight: 700; font-size: 1.08rem; color: var(--text-primary); }
+.pub-sub  { font-family: var(--font-body); font-size: .7rem; font-weight: 600; color: var(--green-main); letter-spacing: var(--tracking-label); }
+
+.pub-links { display: flex; gap: 6px; margin: 0 auto; }
+.pub-links a {
+  padding: 8px 14px; border-radius: 9px;
+  font-size: .92rem; font-weight: 500; color: var(--text-muted); text-decoration: none;
+  transition: background var(--transition), color var(--transition);
+}
+.pub-links a:hover { background: var(--green-pale); color: var(--green-dark); }
+
+.pub-actions { display: flex; gap: 8px; align-items: center; }
+.pub-btn {
+  padding: 9px 18px; border-radius: 100px;
+  border: 1px solid var(--border-mid); background: var(--bg-surface);
+  font-size: .9rem; font-weight: 600; color: var(--green-dark); text-decoration: none;
+  transition: background var(--transition), border-color var(--transition), color var(--transition);
+}
+.pub-btn:hover { background: var(--green-pale); border-color: var(--green-main); }
+.pub-btn-solid { background: var(--green-dark); border-color: var(--green-dark); color: #fff; }
+.pub-btn-solid:hover { background: var(--green-main); border-color: var(--green-main); color: #fff; }
+.pub-btn.is-current { box-shadow: 0 0 0 3px var(--green-pale); }
+
+.pub-burger {
+  display: none; margin-left: auto;
+  width: 40px; height: 40px; border-radius: 10px;
+  border: 1px solid var(--border-mid); background: var(--bg-surface); color: var(--green-dark);
+}
+
+@media (max-width: 860px) {
+  .pub-links, .pub-actions { display: none; }
+  .pub-burger { display: block; }
+  .pub-nav.open { height: auto; flex-wrap: wrap; padding-bottom: 12px; }
+  .pub-nav.open .pub-burger { position: absolute; top: 14px; right: 5%; }
+  .pub-nav.open .pub-brand { height: 68px; }
+  .pub-nav.open .pub-links,
+  .pub-nav.open .pub-actions { display: flex; flex-direction: column; width: 100%; margin: 0; }
+  .pub-nav.open .pub-actions .pub-btn { text-align: center; }
+}
+
+/* ── Public footer (pages/partials/public-footer.php) ── */
+.pub-footer {
+  position: relative; z-index: 5;
+  background: var(--green-dark); color: rgba(255,255,255,.78);
+  padding: 2.8rem 5% 1.6rem; font-family: var(--font-body);
+}
+.pub-footer-grid {
+  max-width: 1100px; margin: 0 auto 1.8rem;
+  display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: 2rem;
+}
+.pub-footer-logo { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; margin-bottom: .7rem; }
+.pub-footer-logo img { width: 40px; height: 40px; object-fit: contain; background: #fff; border-radius: 50%; padding: 2px; }
+.pub-footer-logo span { font-family: var(--font-heading); font-weight: 700; font-size: 1.1rem; color: #fff; }
+.pub-footer-brand p { font-size: .86rem; line-height: 1.6; max-width: 320px; margin: 0; }
+.pub-footer-col { display: flex; flex-direction: column; gap: .5rem; }
+.pub-footer-col h5 {
+  font-family: var(--font-body); font-size: .72rem; font-weight: 700; text-transform: uppercase;
+  letter-spacing: .08em; color: #fff; margin: 0 0 .3rem;
+}
+.pub-footer-col a { font-size: .86rem; color: rgba(255,255,255,.75); text-decoration: none; transition: color .2s; }
+.pub-footer-col a:hover { color: #fff; }
+.pub-footer-bottom {
+  max-width: 1100px; margin: 0 auto; padding-top: 1.1rem;
+  border-top: 1px solid rgba(255,255,255,.15);
+  display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; font-size: .76rem;
+}
+@media (max-width: 760px) {
+  .pub-footer-grid { grid-template-columns: 1fr 1fr; }
+  .pub-footer-brand { grid-column: 1 / -1; }
+}

@@ -6,13 +6,6 @@
  * GET endpoint. Returns JSON. Any logged-in user — scoped to their own
  * account only ($_SESSION['user_id']), never a client-supplied id.
  *
- * Phase 2B: pages/settings.php rendered every toggle from a hardcoded PHP
- * default on every load, so even a successful save (once save existed)
- * would appear to vanish on reload. This is the other half of that fix:
- * the real saved value, from spotit_user_db.user_settings, or the same
- * defaults settings.php itself used to hardcode if the user has never
- * saved before (new accounts get no row — see services/user/schema.sql).
- *
  * MICROSERVICES: Reads spotit_user_db only.
  */
 require_once __DIR__ . '/service_bootstrap.php';
@@ -35,17 +28,9 @@ $defaults = [
     'notif_dash_sounds'    => true,
     'notif_dash_claims'    => true,
     'notif_dash_status'    => false,
-    'privacy_show_thread'  => true,
-    'privacy_show_id'      => false,
     'privacy_show_status'  => true,
-    'privacy_show_history' => true,
-    'ui_compact_mode'      => false,
-    'ui_animate_timers'    => true,
-    'ui_show_cctv_hud'     => true,
-    'ui_auto_refresh'      => true,
     'sec_login_alerts'     => true,
     'sec_session_timeout'  => false,
-    'ui_theme'             => 'light',
 ];
 
 try {

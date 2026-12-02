@@ -36,7 +36,7 @@ if (!in_array($role, ['admin', 'staff'], true)) {
 }
 session_write_close();
 
-const ROOMCAT_FILE = __DIR__ . '/../room_categories.json';
+const ROOMCAT_FILE = __DIR__ . '/../data/room_categories.json';
 
 function roomcat_defaults(string $roomType): array
 {

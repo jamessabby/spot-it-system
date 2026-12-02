@@ -45,11 +45,13 @@ try {
     // 2. Tell main.py to reset its in-memory confirmation timers for this room.
     //    Without this it still holds absent_time >= MISSING_CONFIRM_SEC and would
     //    re-raise the same alert on its very next frame.
-    $mode_file = __DIR__ . '/../detection_mode.json';
+    $mode_file = __DIR__ . '/../data/detection_mode.json';
     if (file_exists($mode_file)) {
         $current = json_decode(file_get_contents($mode_file), true) ?? [];
         $current['clear_alerts'] = true;
         $current['clear_alerts_timestamp'] = time();
+        require_once __DIR__ . '/detector_state.php';
+        $current = detector_tag_signal($current, 'clear', $roomId);
         $current['updated_at'] = date('Y-m-d H:i:s');
         file_put_contents($mode_file, json_encode($current, JSON_PRETTY_PRINT));
     }

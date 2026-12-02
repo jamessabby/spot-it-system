@@ -1,209 +1,262 @@
 <?php
 /**
- * S.P.O.T.-IT — Alerts Triage Page
- * pages/alerts.php
+ * S.P.O.T.-IT — Alerts: room-based incident centre
+ * pages/alerts.php   ·   styles: assets/css/pages/alerts.css
  *
- * The dedicated real-time triage surface for lab personnel and admins.
- * Single screen showing every active, unresolved, high-priority event —
- * CCTV deviations, offline cameras, and pending lost & found claims —
- * ranked by priority with direct action buttons.
+ * Two views on one page:
+ *   alerts.php                  room cards: which rooms need attention
+ *   alerts.php?room=<ID>        that room's cameras, open alerts and history
+ *     &tab=active|history|recovered|dismissed|archived
+ *     &camera=1|2 &zone= &state= &review= &from= &to=   (filters)
+ *     &event=<detection_id>     open that event (links from notifications)
+ * Older links (?scope=cctv&room=X from the dashboard and Inventory) land on
+ * the room view; ?scope is ignored.
  *
- * Sits between "something was detected" (inventory-monitor.php / room-monitor.php)
- * and "staff resolves it" (update_event_status.php / claiming-station.php).
+ * Data: the existing detections rows only. One row is one incident lifecycle
+ * (ingest_detection.php updates the open row for a zone + camera rather than
+ * adding rows), so counts are counts of incidents. Camera/detector state comes
+ * from each camera's own heartbeat (detector_camera_status), never from the
+ * other camera of the room. Lost & Found claims are not shown here; published
+ * Lost & Found reports that name the room are listed separately on its page.
  *
- * MICROSERVICES: Reads from spotit_monitor_db (rooms, detections) and
- * spotit_lf_db (claims, recovered_items). Writes go through existing
- * auth/ handlers — this page never writes directly.
+ * Actions use the existing endpoints: update_event_status.php (dismiss /
+ * recovered / confirm missing) and validate_detection.php (staff review).
+ * MICROSERVICES: queries live in services/monitoring/db.php and
+ * services/community/db.php; this page runs none itself.
  */
 require_once __DIR__ . '/../auth/service_bootstrap.php';
-require_once __DIR__ . '/_guard.php';
+require_once __DIR__ . '/../auth/detector_launcher.php';
+require_once __DIR__ . '/partials/guard.php';
 spotit_require_admin();
 
 $active_page = 'alerts';
-$user_role   = $_SESSION['user_role'] ?? 'staff';
-$uname       = $_SESSION['user_name'] ?? 'User';
+$e = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
 
-// Enforce access control: Admin & Staff only
-if ($user_role !== 'admin' && $user_role !== 'staff') {
-    header('Location: dashboard-student.php');
-    exit();
+/** "CAM02 · RIGHT" in a two-camera room, "CAM01" in a one-camera room. */
+function al_cam_tag(int $n, bool $two): string {
+    return $two ? ($n === 2 ? 'CAM02 · RIGHT' : 'CAM01 · LEFT') : 'CAM01';
 }
+function al_cam_cls(int $n, bool $two): string {
+    return $two ? ($n === 2 ? 'is-r' : 'is-l') : 'is-one';
+}
+function al_when(?string $ts): string {
+    return $ts ? date('M j, g:i A', strtotime($ts)) : '—';
+}
+function al_ago(?string $ts): string {
+    if (!$ts) return '';
+    $m = max(0, intdiv(time() - strtotime($ts), 60));
+    if ($m < 60)   return $m . ' min';
+    if ($m < 1440) return intdiv($m, 60) . ' h ' . ($m % 60) . ' min';
+    return intdiv($m, 1440) . ' d ' . intdiv($m % 1440, 60) . ' h';
+}
+/** Plain word for an event state, as an administrator would say it. */
+function al_state_word(array $d): string {
+    return match ($d['status']) {
+        'pending'           => 'Missing',
+        'potential'         => 'Potentially lost',
+        'confirmed_missing' => ms_staff_confirmed($d) ? 'Confirmed missing' : 'Missing, escalated',
+        'recovered'         => 'Recovered',
+        'dismissed'         => 'Dismissed',
+        default             => ucfirst((string)$d['status']),
+    };
+}
+function al_state_tone(string $status): string {
+    return match ($status) {
+        'confirmed_missing', 'pending' => 'alert',
+        'potential'                    => 'warn',
+        'recovered'                    => 'ok',
+        default                        => 'muted',
+    };
+}
+const AL_REVIEW = [
+    'pending_review' => 'Awaiting review',
+    'needs_review'   => 'Flagged for review',
+    'verified'       => 'Verified',
+    'rejected'       => 'False alarm',
+    'auto_accepted'  => 'Auto-accepted',
+];
 
-// ── 1. Triage stat counts ──────────────────────────────────────────────────────
-$cctvCount = (int)$monitorPdo->query(
-    "SELECT COUNT(*) FROM detections WHERE status IN ('pending','potential') AND is_removed = 0"
-)->fetchColumn();
-
-$missingCount = (int)$monitorPdo->query(
-    "SELECT COUNT(*) FROM detections WHERE status = 'confirmed_missing' AND is_removed = 0"
-)->fetchColumn();
-
-$claimsCount = (int)$lfPdo->query(
-    "SELECT COUNT(*) FROM claims WHERE status IN ('pending','verified')"
-)->fetchColumn();
-
-$totalAlerts = $cctvCount + $missingCount + $claimsCount;
-
-// Phase 1B: checked against EVERY enabled room, not just ones the admin paused
-// — a crashed detector on a room nobody paused used to leave no trace here at
-// all (the room just looked quiet). ms_room_connectivity_status() folds in
-// both axes (camera/detector connectivity and the administrative pause flag)
-// and returns null for rooms that are genuinely fine on both.
-$allEnabledRoomsStmt = $monitorPdo->query(
-    "SELECT room_id, room_name, floor, monitoring_status
-     FROM rooms WHERE is_active = 1 AND is_enabled = 1
-     ORDER BY room_id"
-);
-$offlineRooms = [];
-foreach ($allEnabledRoomsStmt->fetchAll() as $r) {
-    $conn = ms_room_connectivity_status($r['room_id'], $r['monitoring_status']);
-    if ($conn) {
-        $offlineRooms[] = $r + ['connectivity' => $conn];
+/**
+ * A room's cameras and its operational state. Each camera is judged on its
+ * own heartbeat; the room's label is its most serious problem, if any.
+ */
+function al_room_state(array $r): array {
+    $two  = (int)$r['camera_count'] === 2;
+    $cams = [];
+    foreach ($two ? [1, 2] : [1] as $n) {
+        $st   = detector_camera_status($r['room_id'], $n);
+        $h    = detector_health($st['key']);
+        $cams[] = [
+            'n'          => $n,
+            'tag'        => al_cam_tag($n, $two),
+            'cls'        => al_cam_cls($n, $two),
+            'cond'       => detector_camera_condition($st, $n === 2 ? $r['camera2_ip'] : $r['camera_ip']),
+            'online'     => $st['online'],
+            'fps'        => $st['fps'],
+            'last_seen'  => $h['last_seen'],
+            'last_frame' => $h['last_frame_at'],
+            'message'    => $h['feed_message'],
+        ];
     }
+    $out = ['two' => $two, 'cams' => $cams, 'problems' => [], 'running' => false, 'tone' => 'ok', 'label' => 'Running', 'disabled' => false];
+    if (!(int)$r['is_enabled']) {
+        return ['tone' => 'muted', 'label' => 'Monitoring disabled', 'disabled' => true] + $out;
+    }
+    $out['running'] = (bool)array_filter($cams, fn($c) => $c['online']);
+    // Worst first. A problem on one camera of two names that camera.
+    $rank = ['camera_offline' => 0, 'reconnecting' => 1, 'detector_off' => 2, 'no_camera' => 3, 'no_address' => 4];
+    $bad  = array_values(array_filter($cams, fn($c) => $c['cond']['problem']));
+    usort($bad, fn($a, $b) => $rank[$a['cond']['key']] <=> $rank[$b['cond']['key']]);
+    foreach ($bad as $c) $out['problems'][] = ($two ? $c['tag'] . ': ' : '') . $c['cond']['label'];
+    if ($r['monitoring_status'] !== 'active') {
+        $out['problems'][] = $r['monitoring_status'] === 'calibrating' ? 'Calibrating' : 'Monitoring paused';
+    }
+    if ($bad) {
+        $c = $bad[0];
+        $all = count($bad) === count($cams) && count(array_unique(array_map(fn($x) => $x['cond']['key'], $bad))) === 1;
+        $out['label'] = ($two && !$all ? $c['tag'] . ' ' . lcfirst($c['cond']['label']) : $c['cond']['label']);
+        $out['tone']  = $c['cond']['tone'];   // detector off / no address stay gray
+    } elseif ($r['monitoring_status'] !== 'active') {
+        $out['label'] = $r['monitoring_status'] === 'calibrating' ? 'Calibrating' : 'Monitoring paused';
+        $out['tone']  = 'warn';
+    }
+    return $out;
 }
-$offlineCount = count($offlineRooms);
 
-// ── 2. Pull unresolved detections (CCTV deviations + confirmed missing) ───────
-$detStmt = $monitorPdo->query(
-    "SELECT d.detection_id, d.room_id, r.room_name, d.object_type, d.object_zone,
-            d.detected_at, d.snapshot_path, d.snapshot_path_b,
-            d.baseline_count, d.live_count, (d.live_count - d.baseline_count) AS deviation,
-            d.status, d.notes,
-            TIMESTAMPDIFF(MINUTE, d.detected_at, NOW()) AS elapsed_minutes
-     FROM detections d
-     LEFT JOIN rooms r ON r.room_id = d.room_id
-     WHERE d.status IN ('pending','potential','confirmed_missing') AND d.is_removed = 0
-     ORDER BY d.detected_at ASC"
-);
-$detections = $detStmt->fetchAll();
+/* ═══════════════════════════════ ROOM VIEW DATA ═══════════════════════════════ */
+$roomId = strtoupper(trim((string)($_GET['room'] ?? '')));
+$room   = preg_match('/^[A-Z0-9_]{1,20}$/', $roomId) && $roomId !== 'DESK' ? ms_alert_room($monitorPdo, $roomId) : null;
 
-// ── 3. Pull pending / verified claims ──────────────────────────────────────────
-$claimStmt = $lfPdo->query(
-    "SELECT c.id AS claim_id, c.claimant_name, c.university_id, c.item_description,
-            c.status, c.submitted_at,
-            r.item_type, r.room_id, r.found_location, r.snapshot_path AS item_snapshot,
-            TIMESTAMPDIFF(MINUTE, c.submitted_at, NOW()) AS elapsed_minutes
-     FROM claims c
-     LEFT JOIN recovered_items r ON r.recovery_id = c.recovery_id
-     WHERE c.status IN ('pending','verified')
-     ORDER BY c.submitted_at ASC"
-);
-$claims = $claimStmt->fetchAll();
+if ($room) {
+    $rs       = al_room_state($room);
+    $two      = $rs['two'];
+    $tabs     = ['active' => 'Active alerts', 'history' => 'Event history', 'recovered' => 'Recovered', 'dismissed' => 'Dismissed', 'archived' => 'Archive'];
+    $eventId  = (int)($_GET['event'] ?? 0);
+    $tab      = $_GET['tab'] ?? '';
+    if (!isset($tabs[$tab])) {
+        $tab = ($eventId ? ms_detection_alert_tab($monitorPdo, $roomId, $eventId) : null) ?? 'active';
+    }
+    $filters = [
+        'camera' => $two ? (int)($_GET['camera'] ?? 0) : 0,
+        'zone'   => trim((string)($_GET['zone'] ?? '')),
+        'state'  => $tab === 'history' ? (string)($_GET['state'] ?? '') : '',
+        'review' => (string)($_GET['review'] ?? ''),
+        'from'   => (string)($_GET['from'] ?? ''),
+        'to'     => (string)($_GET['to'] ?? ''),
+    ];
+    $events    = ms_room_alert_events($monitorPdo, $roomId, $tab, $filters);
+    $counts    = ms_room_alert_tab_counts($monitorPdo, $roomId, $filters);
+    $summary   = ms_room_alert_summary($monitorPdo, $roomId);
+    $zones     = ms_room_alert_zones($monitorPdo, $roomId);
+    $labels    = ms_registered_labels($monitorPdo, $roomId);
+    $listings  = cm_room_open_listings($communityPdo, $roomId);
+    $lostPosts = cm_room_lost_reports($communityPdo, $roomId);
+    $filtered  = (bool)array_filter($filters, fn($v) => $v !== '' && $v !== 0);
 
-// ── 4. Normalize everything into one priority-ranked list ─────────────────────
-// Rank: Confirmed Missing(1) -> Potential(2) -> Camera Offline(3)
-//       -> Verified Claim(4) -> Pending Claim(5) -> Pending Review(6)
-$rows = [];
-$registeredLabelsByRoom = [];
+    // Zones the detector currently cannot see (a hand or person in front of
+    // them). Live only, never counted: shown so staff know why nothing fires.
+    $occluded = [];
+    $live = detector_room_live_state($roomId);
+    $onlineCams = array_column(array_filter($rs['cams'], fn($c) => $c['online']), 'n');
+    $lower = array_map('strtolower', $labels);
+    foreach ($live as $zone => $z) {
+        if (is_array($z) && ($z['state'] ?? '') === 'OCCLUDED' && in_array((int)($z['camera'] ?? 1), $onlineCams, true)
+            && in_array(strtolower((string)$zone), $lower, true)) {
+            $occluded[] = ['zone' => $zone, 'cam' => (int)($z['camera'] ?? 1)];
+        }
+    }
 
-foreach ($detections as $d) {
-    $rank = match ($d['status']) {
-        'confirmed_missing' => 1,
-        'potential'          => 2,
-        default              => 6, // pending — new detection, not yet escalated
+    // Per-camera panels: each line from real state (heartbeat, baseline file, zones).
+    // A stopped detector makes the camera "unknown", not "failed": nothing is
+    // asking the camera for frames, so nothing can be said about it.
+    $zoneCount = ms_zone_counts($monitorPdo, $roomId);
+    $monitorLine = match (true) {
+        $rs['disabled']                              => ['Out of service', 'muted'],
+        $room['monitoring_status'] === 'active'      => ['Active', 'ok'],
+        $room['monitoring_status'] === 'calibrating' => ['Calibrating', 'warn'],
+        default                                      => ['Paused', 'warn'],
     };
-    // Same registered-equipment-vs-unregistered-item distinction
-    // dashboard-admin.php's event pop-up already shows (auth/event_kinds.php) —
-    // Alerts' own "Verify Event" modal had no equivalent, so staff only found
-    // out AFTER clicking "Mark Recovered" whether it was claimable or not.
-    $rid = (string) $d['room_id'];
-    $registeredLabelsByRoom[$rid] ??= ms_registered_labels($monitorPdo, $rid);
-    $eventKind = ms_event_kind($d, $registeredLabelsByRoom[$rid]);
-    $rows[] = [
-        'rank'      => $rank,
-        'type'      => 'cctv',
-        'sub_id'    => (int)$d['detection_id'],
-        'icon'      => $d['status'] === 'confirmed_missing' ? 'fa-triangle-exclamation' : 'fa-magnifying-glass',
-        'type_label'=> $d['status'] === 'confirmed_missing' ? 'Confirmed Missing' : ($d['status'] === 'potential' ? 'CCTV Deviation' : 'New Detection'),
-        'type_sub'  => 'CCTV Auto-Detection',
-        'subject'   => $d['object_type'] ?: 'Unregistered item',
-        'subject_sub' => $d['object_zone'] ?: '—',
-        'room'      => $d['room_id'],
-        'room_name' => $d['room_name'],
-        'ts'        => $d['detected_at'],
-        'elapsed'   => (int)$d['elapsed_minutes'],
-        'severity'  => $d['status'] === 'confirmed_missing' ? 'alert' : ($d['status'] === 'potential' ? 'warn' : 'info'),
-        'snap_a'    => ms_snapshot_url($d['snapshot_path']),
-        'snap_b'    => ms_snapshot_url($d['snapshot_path_b']),
-        'recovered_hint' => ms_action_prompt($eventKind, 'recovered', $d['object_zone'] ?: 'this item'),
-        'deviation' => (int)$d['deviation'],
-        'notes'     => $d['notes'],
-    ];
-}
+    foreach ($rs['cams'] as &$c) {
+        $k = $c['cond']['key'];
+        $c['lines'] = [];
+        $c['lines']['Camera'] = $c['online']
+            ? match ($k) { 'camera_offline' => ['Not sending frames', 'alert'], 'reconnecting' => ['Reconnecting', 'warn'],
+                           'no_camera' => ['No camera assigned', 'muted'], default => ['Connected', 'ok'] }
+            : ($k === 'no_address' ? ['No address set', 'muted'] : ['Unknown (detector stopped)', 'muted']);
+        $c['lines']['Detector'] = $c['online']
+            ? ['Running' . ($c['fps'] ? ' · ' . $c['fps'] . ' fps' : ''), 'ok']
+            : ($k === 'starting' ? ['Starting', 'warn'] : ['Stopped' . ($c['last_seen'] ? ' · last report ' . al_when($c['last_seen']) : ''), 'muted']);
+        $c['lines']['Monitoring'] = $monitorLine;
+        $base = detector_ref_image_file(detector_key($roomId, $c['n']));
+        $c['lines']['Baseline'] = is_file($base) ? ['Captured ' . al_when(date('Y-m-d H:i:s', filemtime($base))), 'ok'] : ['Not captured', 'warn'];
+        $zn = $zoneCount[$c['n']] ?? 0;
+        $c['lines']['Zones'] = $zn ? [$zn . ' registered', 'ok'] : ['None registered', 'warn'];
+    }
+    unset($c);
 
-foreach ($offlineRooms as $r) {
-    $conn = $r['connectivity'];
-    // Phase 1B: a real connectivity failure (icon: plug/wifi, red/amber) reads
-    // very differently from an administrative pause (icon: pause, muted gray)
-    // — collapsing them under one "Camera Offline" label was the bug.
-    $isPause = $conn['status'] === 'paused';
-    $rows[] = [
-        'rank'      => 3,
-        // Kept as 'offline' (not a new type) so the existing "Offline" filter
-        // tab and its count still find these rows; only the label/icon/
-        // severity below need to tell the two apart.
-        'type'      => 'offline',
-        'sub_id'    => 0,
-        'icon'      => $isPause ? 'fa-circle-pause' : ($conn['status'] === 'reconnecting' ? 'fa-rotate' : 'fa-plug-circle-xmark'),
-        'type_label'=> $conn['label'],
-        'type_sub'  => $isPause ? ucfirst($r['monitoring_status']) : 'CCTV / Detector',
-        'subject'   => $r['room_name'],
-        'subject_sub' => $r['floor'] ?: '—',
-        'room'      => $r['room_id'],
-        'room_name' => $r['room_name'],
-        'ts'        => null,
-        'elapsed'   => null,
-        'severity'  => match($conn['severity']) { 'alert' => 'alert', 'warn' => 'warn', default => 'dim' },
-        'snap_a'    => null, 'snap_b' => null,
-        'notes'     => null,
-    ];
-}
+    // Everything the review window needs, per row.
+    $rowsJs = [];
+    foreach ($events as $d) {
+        $kind = ms_event_kind($d, $labels);
+        $zone = ms_event_zone($d);
+        $open = in_array($d['status'], ['pending', 'potential', 'confirmed_missing'], true);
+        $snapA = ms_snapshot_info($d['snapshot_path'], $d['detected_at']);
+        $snapB = ms_snapshot_info($d['snapshot_path_b'], $d['updated_at'] ?? $d['detected_at']);
+        $rowsJs[(int)$d['detection_id']] = [
+            'id'        => (int)$d['detection_id'],
+            'room'      => $roomId,
+            'camera'    => al_cam_tag((int)$d['camera_no'] === 2 ? 2 : 1, $two),
+            'item'      => $d['item_name'] ?: ($kind === EVENT_KIND_REGISTERED ? $zone : 'Unregistered item'),
+            'zone'      => $zone,
+            'state'     => al_state_word($d),
+            'status'    => $d['status'],
+            'open'      => $open,
+            'staff_confirmed' => ms_staff_confirmed($d),
+            'review'    => AL_REVIEW[$d['validation_status']] ?? $d['validation_status'],
+            'detected'  => al_when($d['detected_at']),
+            'updated'   => $d['updated_at'] ? al_when($d['updated_at']) : null,
+            'snapA'     => $snapA['url'], 'snapB' => $snapB['url'],
+            'snapA_rewritten' => $snapA['rewritten'] ? al_when($snapA['written_at']) : null,
+            'notes'     => trim((string)$d['notes']),
+            'prompts'   => [
+                'recovered'         => ms_action_prompt($kind, 'recovered', $zone),
+                'dismissed'         => ms_action_prompt($kind, 'dismissed', $zone),
+                'confirmed_missing' => ms_action_prompt($kind, 'confirmed_missing', $zone),
+            ],
+            'registered' => $kind === EVENT_KIND_REGISTERED,
+        ];
+    }
 
-foreach ($claims as $c) {
-    $rank = $c['status'] === 'verified' ? 4 : 5;
-    $rows[] = [
-        'rank'      => $rank,
-        'type'      => 'claim',
-        'sub_id'    => (int)$c['claim_id'],
-        'icon'      => 'fa-inbox',
-        'type_label'=> $c['status'] === 'verified' ? 'Verified Claim' : 'Claim Request',
-        'type_sub'  => 'Lost & Found',
-        'subject'   => $c['claimant_name'],
-        'subject_sub' => ($c['item_type'] ?: 'Item') . ' — ' . ($c['found_location'] ?: 'Claiming Station'),
-        'room'      => $c['room_id'] ?: 'DESK',
-        'room_name' => null,
-        'ts'        => $c['submitted_at'],
-        'elapsed'   => (int)$c['elapsed_minutes'],
-        'severity'  => $c['status'] === 'verified' ? 'info' : 'warn',
-        'snap_a'    => ms_snapshot_url($c['item_snapshot']),
-        'snap_b'    => null,
-        'notes'     => $c['item_description'],
-    ];
-}
-
-usort($rows, function ($a, $b) {
-    if ($a['rank'] !== $b['rank']) return $a['rank'] <=> $b['rank'];
-    return ($a['ts'] ?? '9999') <=> ($b['ts'] ?? '9999');
-});
-
-function al_elapsed_label(?int $mins): string {
-    if ($mins === null) return '—';
-    if ($mins < 60)  return $mins . 'm ago';
-    $h = intdiv($mins, 60); $m = $mins % 60;
-    return $h . 'h ' . $m . 'm ago';
-}
-function al_elapsed_class(string $severity): string {
-    return match ($severity) {
-        'alert' => 'el-alert',
-        'warn'  => 'el-warn',
-        'info'  => 'el-info',
-        default => 'el-dim',
+    /** Link to this room with the current filters, some of them replaced. */
+    $roomUrl = function (array $over = []) use ($roomId, $tab, $filters): string {
+        $q = array_merge(['room' => $roomId, 'tab' => $tab], array_filter($filters, fn($v) => $v !== '' && $v !== 0), $over);
+        return 'alerts.php?' . http_build_query(array_filter($q, fn($v) => $v !== null && $v !== '' && $v !== 0));
     };
 }
-// Safe for embedding inside single- or double-quoted HTML attributes —
-// escapes quotes/tags so claimant names or descriptions can't break onclick="".
-function al_js($value): string {
-    return json_encode($value, JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG | JSON_HEX_AMP);
+
+/* ═══════════════════════════════ OVERVIEW DATA ═══════════════════════════════ */
+if (!$room) {
+    $cards = []; $disabled = [];
+    $needAttention = 0; $openTotal = 0; $camsDown = 0; $camsFault = 0;
+    foreach (ms_alert_rooms($monitorPdo) as $r) {
+        $st = al_room_state($r);
+        $r += ['state' => $st, 'latest' => ms_room_latest_event($monitorPdo, $r['room_id'])];
+        if ($st['disabled']) { $disabled[] = $r; continue; }
+        $open = (int)$r['open_n'];
+        $openTotal += $open;
+        $camsDown  += count(array_filter($st['cams'], fn($c) => $c['cond']['problem']));
+        $camsFault += count(array_filter($st['cams'], fn($c) => $c['cond']['problem'] && $c['cond']['tone'] !== 'muted'));
+        // Gray (detector off, no address) is idle, not a fault: only alerts and orange/red problems count.
+        $r['attention'] = $open > 0 || in_array($st['tone'], ['alert', 'warn'], true);
+        if ($r['attention']) $needAttention++;
+        $cards[] = $r;
+    }
+    // Rooms with open alerts first (most first), then rooms with a camera or
+    // monitoring problem, then quiet rooms; by room code within each group.
+    usort($cards, fn($a, $b) =>
+        [-(int)$a['open_n'], $a['state']['problems'] ? 0 : 1, $a['room_id']]
+        <=> [-(int)$b['open_n'], $b['state']['problems'] ? 0 : 1, $b['room_id']]);
+    $unknownRoom = $roomId !== '' ? $roomId : null;
 }
 ?>
 <!DOCTYPE html>
@@ -211,442 +264,457 @@ function al_js($value): string {
 <head>
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-  <title>Alerts — S.P.O.T.-IT</title>
+  <title><?= $room ? $e($roomId) . ' alerts' : 'Alerts' ?> | S.P.O.T.-IT</title>
   <link rel="preconnect" href="https://fonts.googleapis.com"/>
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800;900&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Atkinson+Hyperlegible+Next:ital,wght@0,300..800;1,400&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet"/>
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet"/>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.6.0/css/all.min.css"/>
-  <link rel="stylesheet" href="../assets/css/dashboard.css"/>
-  <link rel="stylesheet" href="../assets/css/notifications.css"/>
-  <link rel="stylesheet" href="../assets/css/alerts.css"/>
-  <link rel="stylesheet" href="../assets/css/skeleton.css"/>
-  <script>(function(){document.documentElement.setAttribute('data-theme',localStorage.getItem('spotit_theme')||'light')})();</script>
+  <link rel="stylesheet" href="<?= spotit_asset('css/dashboard.css') ?>"/>
+  <link rel="stylesheet" href="<?= spotit_asset('css/pages/alerts.css') ?>"/>
+  <link rel="stylesheet" href="<?= spotit_asset('css/components/skeleton.css') ?>"/>
+  
+  <link rel="icon" href="../assets/images/brand/favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" href="../assets/images/brand/apple-touch-icon.png">
 </head>
 <body data-skeleton="dashboard">
-<script src="../assets/js/skeleton.js"></script>
+<script src="<?= spotit_asset('js/skeleton.js') ?>"></script>
 
 <div class="app-shell">
-  <?php include '_sidebar.php'; ?>
+  <?php include __DIR__ . '/partials/sidebar.php'; ?>
 
   <div class="main-content">
-
-    <!-- ══════════ TOPBAR ══════════ -->
     <div class="topbar">
-      <button class="tb-btn tb-hamburger" id="hamburgerBtn" onclick="toggleSidebar()">
-        <i class="fa-solid fa-bars"></i>
-      </button>
+      <button class="tb-btn tb-hamburger" id="hamburgerBtn" onclick="toggleSidebar()"><i class="fa-solid fa-bars"></i></button>
       <div>
         <span class="topbar-title">Alerts</span>
-        <span class="topbar-sub"> — Live Triage Queue</span>
+        <span class="topbar-sub">By room</span>
       </div>
-      <!-- Phase 1B: this page has no auto-refresh (it is a server-rendered
-           snapshot; see the manual Refresh button at right), so a pulsing
-           "LIVE" badge here was never true. -->
-      <div class="live-pill" style="color:var(--text-dim);background:var(--bg-base);border-color:var(--border);" title="This page does not auto-refresh — use Refresh for current data.">
-        <div class="live-dot" style="background:var(--text-dim);animation:none;"></div>Loaded <?= date('H:i:s') ?>
-      </div>
-      <div class="topbar-right">
-        <span style="font-family:var(--font-mono);font-size:.7rem;color:var(--text-dim);" id="liveClock"></span>
-        <button class="tb-btn" onclick="location.reload()" title="Refresh"><i class="fa-solid fa-rotate-right"></i></button>
-        <button class="tb-btn" onclick="toggleTheme()" title="Theme"><i class="fa-solid fa-circle-half-stroke"></i></button>
-        <button class="tb-btn notif-bell-wrap" onclick="toggleNotifPanel()" title="Notifications" style="position:relative;">
-          <i class="fa-solid fa-bell"></i>
-          <div class="notif-bell-dot" id="notifDot"></div>
-        </button>
-      </div>
+      <div class="topbar-right"></div>
     </div>
 
-    <!-- ══════════ PAGE BODY ══════════ -->
-    <div class="page-body">
+    <div class="page-body al-page">
+<?php if (!$room): /* ═══════════════════════════ OVERVIEW ═══════════════════════════ */ ?>
 
-      <!-- Stat cards -->
-      <div class="stat-grid">
-        <div class="stat-card">
-          <div class="stat-icon alert"><i class="fa-solid fa-bell-ring"></i></div>
-          <div><div class="stat-num"><?= $totalAlerts ?></div><div class="stat-label">Total Alerts</div>
-            <div class="stat-delta <?= $totalAlerts > 0 ? 'up' : 'flat' ?>"><?= $totalAlerts > 0 ? 'Needs attention' : 'All clear' ?></div>
-          </div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-icon warn"><i class="fa-solid fa-magnifying-glass"></i></div>
-          <div><div class="stat-num"><?= $cctvCount ?></div><div class="stat-label">CCTV Deviations</div>
-            <div class="stat-delta flat">Pending &amp; potential</div>
-          </div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-icon alert"><i class="fa-solid fa-triangle-exclamation"></i></div>
-          <div><div class="stat-num"><?= $missingCount ?></div><div class="stat-label">Confirmed Missing</div>
-            <div class="stat-delta <?= $missingCount > 0 ? 'up' : 'flat' ?>"><?= $missingCount > 0 ? 'Action required' : 'None' ?></div>
-          </div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-icon info"><i class="fa-solid fa-inbox"></i></div>
-          <div><div class="stat-num"><?= $claimsCount ?></div><div class="stat-label">Pending Claims</div>
-            <div class="stat-delta flat">At claiming station</div>
-          </div>
-        </div>
+      <?php if ($unknownRoom): ?>
+        <p class="al-notice"><i class="fa-solid fa-circle-info"></i> There is no room <b><?= $e($unknownRoom) ?></b>. Choose one of the rooms below.</p>
+      <?php endif; ?>
+
+      <div class="al-overview-head">
+        <p class="al-lead">Choose a room to review its alerts and detection history.</p>
+        <dl class="al-tally" aria-label="Summary">
+          <div class="<?= $needAttention ? 'is-hot' : '' ?>"><dt>Rooms needing attention</dt><dd><?= $needAttention ?></dd></div>
+          <div class="<?= $openTotal ? 'is-hot' : '' ?>"><dt>Unresolved alerts</dt><dd><?= $openTotal ?></dd></div>
+          <div class="<?= $camsFault ? 'is-warn' : '' ?>"><dt title="Cameras of rooms in service whose detector is off, or that are offline, reconnecting or have no address">Cameras not watching</dt><dd><?= $camsDown ?></dd></div>
+        </dl>
       </div>
 
-      <!-- Search + filter controls -->
-      <div class="al-controls">
-        <div class="al-search-wrap">
-          <i class="fa-solid fa-magnifying-glass"></i>
-          <input type="text" id="alertSearch" class="al-search"
-                 placeholder="Search by room, item, or claimant…" oninput="alFilter()"/>
+      <?php if (!$cards): ?>
+        <div class="empty-state al-empty"><i class="fa-solid fa-door-closed"></i>
+          <p>No rooms are in service yet.</p>
+          <a class="btn btn-sm" href="room-setup.php"><i class="fa-solid fa-plus"></i> Set up a room</a>
         </div>
-        <div class="al-last-updated">
-          <div class="al-live-dot"></div>
-          Last refreshed: <span id="alLastRefreshed"><?= date('h:i:s A') ?></span>
-        </div>
+      <?php endif; ?>
+
+      <div class="al-rooms">
+        <?php foreach ($cards as $r):
+          $st = $r['state']; $open = (int)$r['open_n']; $lt = $r['latest'];
+          $ltOpen = $lt && in_array($lt['status'], ['pending', 'potential', 'confirmed_missing'], true); ?>
+        <a class="al-room<?= $open ? ' has-alerts' : '' ?> tone-<?= $open ? 'alert' : $e($st['tone']) ?>" href="alerts.php?room=<?= urlencode($r['room_id']) ?>">
+          <div class="al-room-head">
+            <div class="al-room-id">
+              <span class="al-room-code"><?= $e($r['room_id']) ?></span>
+              <span class="al-room-floor"><?= $e($r['floor'] ?: 'Floor not set') ?></span>
+            </div>
+            <div class="al-room-count<?= $open ? ' is-hot' : '' ?>" title="<?= $open ?> unresolved alert<?= $open === 1 ? '' : 's' ?>">
+              <b><?= $open ?></b><span class="visually-hidden"> active alert<?= $open === 1 ? '' : 's' ?></span>
+            </div>
+          </div>
+          <div class="al-room-name"><?= $e($r['room_name']) ?></div>
+
+          <?php $idle = stripos($st['label'], 'detector off') !== false; ?>
+          <div class="al-room-state tone-<?= $e($open ? 'alert' : ($idle ? 'muted' : $st['tone'])) ?>">
+            <span class="dot"></span><?php if (!$idle): ?><?= $e($st['label']) ?><span class="sep">·</span><?php endif; ?><?= $open ? $open . ' active alert' . ($open === 1 ? '' : 's') : 'No active alerts' ?>
+          </div>
+
+          <ul class="al-room-cams">
+            <?php foreach ($st['cams'] as $c): ?>
+              <li><span class="al-cam <?= $c['cls'] ?>"><?= $e($c['tag']) ?></span>
+                  <?php if ($c['cond']['key'] !== 'detector_off'): ?><span class="al-cond tone-<?= $e($c['cond']['tone']) ?>"><?= $e($c['cond']['label']) ?></span><?php endif; ?></li>
+            <?php endforeach; ?>
+          </ul>
+
+          <div class="al-room-latest">
+            <?php if ($lt): ?>
+              <?= $ltOpen ? '' : '<span class="muted">Last event:</span> ' ?>
+              <?= $e(al_state_word($lt)) ?> <code><?= $e($lt['object_zone']) ?></code>
+              <span class="muted">· <?= $st['two'] ? $e(al_cam_tag((int)$lt['camera_no'] === 2 ? 2 : 1, true)) . ' · ' : '' ?><?= $e(al_when($lt['detected_at'])) ?></span>
+            <?php else: ?>
+              <span class="muted">No events recorded yet</span>
+            <?php endif; ?>
+          </div>
+
+          <div class="al-room-foot">
+            <span><?= $st['two'] ? '2 cameras' : '1 camera' ?><?= (int)$r['review_n'] ? ' · ' . (int)$r['review_n'] . ' awaiting review' : '' ?></span>
+            <span class="go">Open <i class="fa-solid fa-arrow-right"></i></span>
+          </div>
+        </a>
+        <?php endforeach; ?>
       </div>
 
-      <div class="filter-tabs" style="margin-bottom:14px;">
-        <div class="filter-tab active" data-scope="all" onclick="alSetScope(this)">All (<?= count($rows) ?>)</div>
-        <div class="filter-tab" data-scope="cctv" onclick="alSetScope(this)">CCTV Alerts (<?= $cctvCount + $missingCount ?>)</div>
-        <div class="filter-tab" data-scope="offline" onclick="alSetScope(this)">Offline (<?= $offlineCount ?>)</div>
-        <div class="filter-tab" data-scope="claim" onclick="alSetScope(this)">Claim Requests (<?= $claimsCount ?>)</div>
-        <div id="alRoomFilterChip" style="display:none;align-items:center;gap:6px;margin-left:auto;font-size:.76rem;color:var(--text-muted);background:var(--bg-base);border:1px solid var(--border);border-radius:100px;padding:4px 6px 4px 12px;">
-          Room: <strong id="alRoomFilterLabel" style="color:var(--text-primary);"></strong>
-          <button type="button" onclick="alClearRoomFilter()" title="Clear room filter" style="background:none;border:none;cursor:pointer;color:var(--text-dim);padding:2px 6px;"><i class="fa-solid fa-xmark"></i></button>
+      <?php if ($disabled): ?>
+        <h2 class="al-section-title">Out of service</h2>
+        <div class="al-rooms is-quiet">
+          <?php foreach ($disabled as $r): $open = (int)$r['open_n']; ?>
+          <a class="al-room tone-muted" href="alerts.php?room=<?= urlencode($r['room_id']) ?>">
+            <div class="al-room-head">
+              <div class="al-room-id"><span class="al-room-code"><?= $e($r['room_id']) ?></span><span class="al-room-floor"><?= $e($r['floor'] ?: 'Floor not set') ?></span></div>
+              <div class="al-room-count<?= $open ? ' is-hot' : '' ?>" title="<?= $open ?> unresolved alert<?= $open === 1 ? '' : 's' ?>"><b><?= $open ?></b><span class="visually-hidden"> active alert<?= $open === 1 ? '' : 's' ?></span></div>
+            </div>
+            <div class="al-room-name"><?= $e($r['room_name']) ?></div>
+            <div class="al-room-state tone-muted"><span class="dot"></span>Monitoring disabled</div>
+            <div class="al-room-foot"><span><?= (int)$r['camera_count'] === 2 ? '2 cameras' : '1 camera' ?></span><span class="go">History <i class="fa-solid fa-arrow-right"></i></span></div>
+          </a>
+          <?php endforeach; ?>
         </div>
-      </div>
+      <?php endif; ?>
 
-      <!-- Triage table -->
-      <div class="card" id="tourAlertsTable">
-        <div class="card-head">
-          <div class="card-title"><i class="fa-solid fa-list-check"></i> Live Alert Triage — Sorted by Priority</div>
+<?php else: /* ═══════════════════════════ ONE ROOM ═══════════════════════════ */ ?>
+
+      <nav class="al-crumbs" aria-label="Breadcrumb">
+        <a href="alerts.php"><i class="fa-solid fa-arrow-left"></i> All rooms</a>
+        <span>/</span><span aria-current="page"><?= $e($roomId) ?></span>
+      </nav>
+
+      <section class="al-head" aria-labelledby="alRoomName">
+        <div class="al-head-top">
+          <div class="al-head-id">
+            <h1 class="al-hero-name" id="alRoomName"><?= $e($room['room_name']) ?></h1>
+            <div class="al-head-eyebrow">
+              <span class="al-head-code"><?= $e($roomId) ?></span>
+              <span><?= $e($room['floor'] ?: 'Floor not set') ?></span>
+              <span class="sep">·</span><span><?= $two ? '2 cameras' : '1 camera' ?></span>
+              <?php if (!(int)$room['is_active']): ?><span class="sep">·</span><span>Archived room</span><?php endif; ?>
+            </div>
+            <div class="al-head-chips">
+              <span class="al-head-status tone-<?= $e($rs['tone']) ?>"><span class="dot"></span><?= $e($rs['label']) ?></span>
+              <span class="al-head-status tone-<?= $summary['open'] ? 'alert' : 'ok' ?>"><span class="dot"></span><?= $summary['open'] ? $summary['open'] . ' active alert' . ($summary['open'] === 1 ? '' : 's') : 'No active alerts' ?></span>
+            </div>
+          </div>
+          <div class="al-hero-actions">
+            <?php if ((int)$room['is_active'] && (int)$room['is_enabled']): ?>
+              <a class="btn btn-sm" href="room-monitor.php?room=<?= urlencode($roomId) ?>"><i class="fa-solid fa-video"></i> Room Monitor</a>
+            <?php endif; ?>
+            <a class="btn btn-sm" href="<?= $e($roomUrl()) ?>"><i class="fa-solid fa-rotate"></i> Refresh</a>
+          </div>
         </div>
 
-        <?php if (empty($rows)): ?>
-          <div class="al-empty">
-            <i class="fa-solid fa-circle-check"></i>
-            <h4>All caught up!</h4>
-            <p>No active CCTV deviations, offline cameras, or pending claims right now.</p>
+        <?php /* One panel per configured camera; every line comes from real state. */ ?>
+        <div class="al-camgrid" aria-label="Cameras">
+          <?php foreach ($rs['cams'] as $c): ?>
+            <div class="al-campanel <?= $c['cls'] ?>">
+              <div class="al-campanel-head"><span class="al-cam <?= $c['cls'] ?>"><?= $e($c['tag']) ?></span></div>
+              <dl>
+                <?php foreach ($c['lines'] as $k => [$txt, $tone]): ?>
+                  <div><dt><?= $e($k) ?></dt><dd class="tone-<?= $e($tone) ?>"><span class="dot"></span><?= $e($txt) ?></dd></div>
+                <?php endforeach; ?>
+              </dl>
+            </div>
+          <?php endforeach; ?>
+        </div>
+
+        <?php if ($occluded): ?>
+          <div class="al-head-note is-muted">
+            <i class="fa-solid fa-hand"></i>
+            <span><b>Blocked from view right now</b> (not counted as alerts):
+              <?php foreach ($occluded as $i => $o): ?><?= $i ? ', ' : '' ?><code><?= $e($o['zone']) ?></code><?= $two ? ' (' . $e(al_cam_tag($o['cam'], true)) . ')' : '' ?><?php endforeach; ?></span>
+          </div>
+        <?php endif; ?>
+
+      </section>
+
+      <nav class="al-tabs" role="tablist" aria-label="Event lists">
+        <?php foreach ($tabs as $k => $lbl): ?>
+          <a class="al-tab<?= $tab === $k ? ' active' : '' ?>" role="tab" aria-selected="<?= $tab === $k ? 'true' : 'false' ?>"
+             href="<?= $e($roomUrl(['tab' => $k, 'state' => null])) ?>"><?= $lbl ?> <span class="count"><?= $counts[$k] ?></span></a>
+        <?php endforeach; ?>
+      </nav>
+
+      <form class="al-filters" method="get" action="alerts.php" aria-labelledby="alFilterTitle">
+        <div class="al-filters-head">
+          <span id="alFilterTitle"><i class="fa-solid fa-filter"></i> Filter events</span>
+          <?php if ($filtered): ?><a href="<?= $e('alerts.php?' . http_build_query(['room' => $roomId, 'tab' => $tab])) ?>">Reset</a><?php endif; ?>
+        </div>
+        <input type="hidden" name="room" value="<?= $e($roomId) ?>"/>
+        <input type="hidden" name="tab" value="<?= $e($tab) ?>"/>
+        <div class="al-filters-row">
+          <?php if ($two): ?>
+          <label><span>Camera</span>
+            <select name="camera">
+              <option value="">All cameras</option>
+              <option value="1" <?= $filters['camera'] === 1 ? 'selected' : '' ?>>LEFT / CAM01</option>
+              <option value="2" <?= $filters['camera'] === 2 ? 'selected' : '' ?>>RIGHT / CAM02</option>
+            </select></label>
+          <?php endif; ?>
+          <label><span>Equipment</span>
+            <select name="zone">
+              <option value="">All equipment</option>
+              <?php foreach ($zones as $z): ?>
+                <option value="<?= $e($z['zone']) ?>" <?= $filters['zone'] === $z['zone'] ? 'selected' : '' ?>>
+                  <?= $e($z['zone']) ?><?= $z['registered'] ? '' : ' (unregistered)' ?><?= $two ? ' · ' . ((int)$z['camera_no'] === 2 ? 'RIGHT' : 'LEFT') : '' ?></option>
+              <?php endforeach; ?>
+            </select></label>
+          <?php if ($tab === 'history'): ?>
+          <label><span>State</span>
+            <select name="state">
+              <option value="">All states</option>
+              <?php foreach (['pending' => 'Missing', 'potential' => 'Potentially lost', 'confirmed_missing' => 'Confirmed / escalated', 'recovered' => 'Recovered', 'dismissed' => 'Dismissed'] as $k => $lbl): ?>
+                <option value="<?= $k ?>" <?= $filters['state'] === $k ? 'selected' : '' ?>><?= $lbl ?></option>
+              <?php endforeach; ?>
+            </select></label>
+          <?php endif; ?>
+          <label><span>Review</span>
+            <select name="review">
+              <option value="">Any review status</option>
+              <?php foreach (['pending_review', 'needs_review', 'verified', 'rejected'] as $k): ?>
+                <option value="<?= $k ?>" <?= $filters['review'] === $k ? 'selected' : '' ?>><?= AL_REVIEW[$k] ?></option>
+              <?php endforeach; ?>
+            </select></label>
+          <label><span>From</span><input type="date" name="from" value="<?= $e($filters['from']) ?>"/></label>
+          <label><span>To</span><input type="date" name="to" value="<?= $e($filters['to']) ?>"/></label>
+          <button class="btn btn-sm btn-primary al-apply" type="submit">Apply</button>
+        </div>
+      </form>
+
+      <section class="al-events">
+        <?php if (!$events): ?>
+          <div class="empty-state al-empty">
+            <i class="fa-solid <?= $tab === 'active' && !$filtered ? 'fa-circle-check' : 'fa-inbox' ?>"></i>
+            <p><?= $filtered ? 'No events match these filters.' : match ($tab) {
+                'active'    => 'No active alerts in this room.',
+                'recovered' => 'Nothing has been recovered in this room yet.',
+                'dismissed' => 'No alerts were dismissed in the last ' . MS_DISMISSED_ARCHIVE_DAYS . ' days.',
+                'archived'  => 'The archive is empty.',
+                default     => 'No events recorded for this room yet.',
+            } ?></p>
           </div>
         <?php else: ?>
         <div class="al-table-wrap">
           <table class="al-table">
-            <thead>
-              <tr>
-                <th>Alert Type</th>
-                <th>Subject / Item</th>
-                <th>Room / Location</th>
-                <th>Detected / Elapsed</th>
-                <th>Severity</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody id="alertTableBody">
-              <?php foreach ($rows as $row):
-                $searchBlob = strtolower($row['room'] . ' ' . ($row['room_name'] ?? '') . ' ' . $row['subject'] . ' ' . $row['subject_sub']);
-              ?>
-              <tr class="al-row" data-type="<?= $row['type'] ?>" data-room="<?= htmlspecialchars($row['room'] ?? '') ?>" data-search="<?= htmlspecialchars($searchBlob) ?>">
-                <td>
-                  <div class="al-type-cell">
-                    <div class="al-type-icon tp-<?= $row['type'] ?>"><i class="fa-solid <?= $row['icon'] ?>"></i></div>
-                    <div>
-                      <div class="al-type-label"><?= htmlspecialchars($row['type_label']) ?></div>
-                      <div class="al-type-sub"><?= htmlspecialchars($row['type_sub']) ?></div>
-                    </div>
-                  </div>
-                </td>
-                <td>
-                  <div class="al-subject"><?= htmlspecialchars($row['subject']) ?></div>
-                  <div class="al-subject-sub"><?= htmlspecialchars($row['subject_sub']) ?></div>
-                </td>
-                <td><span class="al-room-badge"><?= htmlspecialchars($row['room']) ?></span></td>
-                <td>
-                  <div class="al-time-wrap">
-                    <span class="al-time-ts"><?= $row['ts'] ? date('H:i:s · M j', strtotime($row['ts'])) : '—' ?></span>
-                    <span class="al-elapsed <?= al_elapsed_class($row['severity']) ?>"><?= al_elapsed_label($row['elapsed']) ?></span>
-                  </div>
-                </td>
-                <td>
-                  <span class="badge badge-<?= $row['severity'] === 'dim' ? 'muted' : $row['severity'] ?>">
-                    <span class="bdot"></span><?= strtoupper($row['type'] === 'cctv' ? ($row['severity'] === 'alert' ? 'high' : ($row['severity'] === 'warn' ? 'med' : 'low')) : ($row['type'] === 'offline' ? 'offline' : ($row['severity'] === 'info' ? 'verified' : 'pending'))) ?>
-                  </span>
-                </td>
-                <td>
-                  <div class="al-actions">
-                  <?php if ($row['type'] === 'cctv'): ?>
-                    <button class="btn btn-primary btn-sm"
-                      onclick='alOpenVerify(<?= (int)$row['sub_id'] ?>, <?= al_js($row['room']) ?>, <?= al_js($row['subject_sub']) ?>, <?= al_js($row['subject']) ?>, <?= al_js($row['recovered_hint'] ?? '') ?>)'>
-                      <i class="fa-solid fa-eye"></i> Verify Event
+            <thead><tr>
+              <th>Event</th><th>Equipment</th><th>Camera</th><th>Status</th><th>Detected</th><th>Review</th><th>Evidence</th><th class="al-th-act"><span class="visually-hidden">Actions</span></th>
+            </tr></thead>
+            <tbody>
+            <?php foreach ($events as $d):
+              $id = (int)$d['detection_id']; $j = $rowsJs[$id]; $cn = (int)$d['camera_no'] === 2 ? 2 : 1; ?>
+              <tr id="ev-<?= $id ?>" class="<?= $j['open'] ? 'is-open' : '' ?><?= $id === $eventId ? ' is-target' : '' ?>">
+                <td class="al-td-id"><span class="al-type"><?= $j['registered'] ? 'Missing equipment' : 'Unregistered item' ?></span><small>#<?= $id ?></small></td>
+                <td class="al-td-item"><?= $e($j['registered'] ? $j['item'] : $j['zone']) ?><code><?= $e($j['zone']) ?></code></td>
+                <td><span class="al-cam <?= al_cam_cls($cn, $two) ?>"><?= $e(al_cam_tag($cn, $two)) ?></span></td>
+                <td><span class="al-state tone-<?= al_state_tone($d['status']) ?>"><span class="dot"></span><?= $e($j['state']) ?></span>
+                    <small class="al-sub"><?= $j['open'] ? 'for ' . $e(al_ago($d['detected_at'])) : ($d['updated_at'] ? 'last change ' . $e(al_when($d['updated_at'])) : '') ?></small></td>
+                <td class="al-td-when"><?= $e(al_when($d['detected_at'])) ?></td>
+                <td><span class="al-review is-<?= $e($d['validation_status']) ?>"><?= $e($j['review']) ?></span></td>
+                <td><?php if ($j['snapA'] || $j['snapB']): ?>
+                    <button type="button" class="al-thumb" onclick="alOpen(<?= $id ?>)" title="Open the evidence">
+                      <?php if ($j['snapA']): ?><img src="<?= $e($j['snapA']) ?>" alt="Snapshot of event <?= $id ?>" loading="lazy" onerror="this.replaceWith(document.createTextNode('Image missing'))"/><?php else: ?>B only<?php endif; ?>
                     </button>
-                    <?php if ($row['snap_a'] || $row['snap_b']): ?>
-                    <button class="btn btn-sm"
-                      onclick='alOpenSnapshot(<?= al_js($row['snap_a']) ?>, <?= al_js($row['snap_b']) ?>, <?= al_js($row['subject'] . ' — ' . $row['room']) ?>)'>
-                      <i class="fa-solid fa-camera"></i> View Snapshot
-                    </button>
-                    <?php endif; ?>
-                  <?php elseif ($row['type'] === 'claim'): ?>
-                    <a href="claiming-station.php" class="btn btn-primary btn-sm">
-                      <i class="fa-solid fa-hand-holding"></i> Process Handoff
-                    </a>
-                  <?php else: ?>
-                    <a href="room-monitor.php" class="btn btn-sm">
-                      <i class="fa-solid fa-video"></i> Room Monitor
-                    </a>
-                  <?php endif; ?>
-                  </div>
-                </td>
+                  <?php else: ?><span class="al-sub">No snapshot</span><?php endif; ?></td>
+                <td class="al-td-act"><button type="button" class="btn btn-sm<?= $j['open'] ? ' btn-primary' : '' ?>" onclick="alOpen(<?= $id ?>)"><?= $j['open'] ? 'Review' : 'Details' ?></button></td>
               </tr>
-              <?php endforeach; ?>
+            <?php endforeach; ?>
             </tbody>
           </table>
         </div>
+        <?php if (count($events) >= 300): ?><p class="al-sub al-more">Showing the newest 300. Narrow the dates to see older events.</p><?php endif; ?>
         <?php endif; ?>
-      </div>
+      </section>
 
-    </div>
-  </div>
-</div>
-
-<!-- ══════ VERIFY EVENT MODAL ══════ -->
-<div class="modal-overlay" id="verifyModal" onclick="if(event.target===this)closeModal('verifyModal')">
-  <div class="modal-box">
-    <div class="modal-head">
-      <div class="modal-title" id="verifyModalTitle">Verify Detection Event</div>
-      <div class="modal-close" onclick="closeModal('verifyModal')"><i class="fa-solid fa-xmark"></i></div>
-    </div>
-    <div class="modal-body">
-      <div style="padding:14px;background:var(--bg-base);border-radius:9px;border:1px solid var(--border);margin-bottom:16px;font-size:.84rem;color:var(--text-muted);line-height:1.6;">
-        <strong style="color:var(--text-primary);" id="verifyModalRoomZone">—</strong><br/>
-        Before marking this event, physically verify the room and confirm:
-        <ul style="margin-top:.5rem;padding-left:1.2rem;display:flex;flex-direction:column;gap:4px;">
-          <li>The item is not present in the registered ROI zone</li>
-          <li>The item is not temporarily moved within the tolerance zone</li>
-          <li>Room activity / class is not causing the false reading</li>
-          <li>The CCTV feed is not obstructed</li>
+      <?php if ($listings || $lostPosts): ?>
+      <section class="al-listings">
+        <h2 class="al-section-title">Student reports for <?= $e($roomId) ?></h2>
+        <p class="al-sub">Found-item reports that name this room and are still open, and students' lost-item posts that name it as the last room (last 30 days). They are not counted as alerts.</p>
+        <ul>
+          <?php foreach ($lostPosts as $lp): ?>
+          <li>
+            <span class="al-l-kind is-lost">Lost item</span>
+            <a href="forum.php?post=<?= (int)$lp['id'] ?>"><?= $e($lp['title']) ?></a>
+            <span class="al-sub"><?= $e($lp['author_name']) ?> · posted <?= $e(al_when($lp['created_at'])) ?> · Social Feed</span>
+          </li>
+          <?php endforeach; ?>
+          <?php foreach ($listings as $l): ?>
+          <li>
+            <span class="al-l-kind"><?= $l['category'] === 'found_item' ? 'Found item' : 'Lost item' ?></span>
+            <a href="lost-thread.php"><?= $e($l['title']) ?></a>
+            <span class="al-sub"><?= $e($l['author_name']) ?> · <?= $e(al_when($l['seen_at'] ?: $l['created_at'])) ?>
+              <?php if ($l['category'] === 'found_item'): ?> · <?= (int)$l['at_dispensing'] ? 'at the Dispensing Room' : ($l['dropoff_at'] ? 'to be brought ' . $e(al_when($l['dropoff_at'])) : 'not yet at the Dispensing Room') ?><?php endif; ?></span>
+          </li>
+          <?php endforeach; ?>
         </ul>
-      </div>
-      <div class="form-group">
-        <label class="form-label">Staff Notes / Observation</label>
-        <textarea class="form-control" id="verifyNotes" rows="3" placeholder="Describe what you found upon physical inspection…"></textarea>
-      </div>
-      <!-- Registered equipment vs. unregistered item (auth/event_kinds.php) — shown
-           BEFORE the click, not just in the toast after, so staff know up front
-           whether "Mark Recovered" makes this claimable or returns it to the lab. -->
-      <div id="verifyRecoveredHint" style="display:none;padding:10px 12px;background:var(--bg-base);border:1px solid var(--border);border-radius:8px;font-size:.76rem;color:var(--text-muted);margin-bottom:12px;white-space:pre-line;"></div>
-      <div class="modal-actions">
-        <button class="modal-btn dismiss" onclick="closeModal('verifyModal')">Cancel</button>
-        <button class="modal-btn dismiss" onclick="alStaffAction('dismissed')"><i class="fa-solid fa-ban"></i> False Alarm</button>
-        <button class="modal-btn recover" onclick="alStaffAction('recovered')"><i class="fa-solid fa-circle-check"></i> Mark Recovered</button>
-        <button class="modal-btn confirm" onclick="alStaffAction('confirmed_missing')"><i class="fa-solid fa-triangle-exclamation"></i> Confirm Missing</button>
-      </div>
+      </section>
+      <?php endif; ?>
+
+<?php endif; ?>
     </div>
   </div>
 </div>
 
-<!-- ══════ SNAPSHOT MODAL ══════ -->
-<div class="modal-overlay" id="snapshotModal" onclick="if(event.target===this)closeModal('snapshotModal')">
-  <div class="modal-box" style="max-width:640px;">
+<?php if ($room): /* ══════ REVIEW WINDOW ══════ */ ?>
+<div class="modal-overlay" id="evModal" onclick="if(event.target===this)closeModal('evModal')">
+  <div class="modal-box al-modal" role="dialog" aria-modal="true" aria-labelledby="evTitle">
     <div class="modal-head">
-      <div class="modal-title" id="snapModalTitle">CCTV Snapshot Evidence</div>
-      <div class="modal-close" onclick="closeModal('snapshotModal')"><i class="fa-solid fa-xmark"></i></div>
+      <div class="modal-title" id="evTitle">Event</div>
+      <div class="modal-close" onclick="closeModal('evModal')" role="button" aria-label="Close"><i class="fa-solid fa-xmark"></i></div>
     </div>
     <div class="modal-body">
-      <div class="al-snap-grid">
-        <div class="al-snap-box" id="snapBoxA">
-          <div class="al-snap-empty"><i class="fa-solid fa-image"></i>No snapshot available</div>
-          <div class="al-snap-label">Snapshot A — Baseline / Detection</div>
-        </div>
-        <div class="al-snap-box" id="snapBoxB">
-          <div class="al-snap-empty"><i class="fa-solid fa-image"></i>No follow-up snapshot available</div>
-          <div class="al-snap-label">Snapshot B — Interaction / Removal</div>
-        </div>
+      <dl class="al-ev-facts" id="evFacts"></dl>
+      <div class="al-snaps">
+        <figure id="evSnapA"></figure>
+        <figure id="evSnapB"></figure>
       </div>
-    </div>
-  </div>
-</div>
+      <p class="al-ev-warn" id="evRewritten" hidden></p>
+      <details class="al-ev-notes" id="evNotesWrap" hidden><summary>Notes so far</summary><pre id="evNotes"></pre></details>
 
-<!-- ══════ SHARED NOTIFICATION PANEL ══════ -->
-<div class="notif-panel" id="notifPanel">
-  <div class="notif-panel-head">
-    <div class="notif-panel-title">
-      <i class="fa-solid fa-bell"></i> Notifications
-      <span class="notif-count-badge" id="notifCount">0</span>
-    </div>
-    <div class="notif-panel-actions">
-      <button class="btn btn-sm" onclick="markAllNotifsRead()" style="font-size:.66rem;">
-        <i class="fa-solid fa-check-double"></i> All read
-      </button>
-      <a href="notifications.php" class="btn btn-sm" style="font-size:.66rem;">
-        <i class="fa-solid fa-expand"></i> View all
-      </a>
-      <button class="tb-btn" onclick="toggleNotifPanel()" style="width:28px;height:28px;">
-        <i class="fa-solid fa-xmark"></i>
-      </button>
-    </div>
-  </div>
-  <div class="notif-filter-tabs">
-    <button class="notif-filter-tab active" onclick="filterPanelType('',this)">All</button>
-    <button class="notif-filter-tab" onclick="filterPanelType('potential_lost',this)">
-      <i class="fa-solid fa-triangle-exclamation" style="color:var(--warn);"></i> Alerts
-    </button>
-    <button class="notif-filter-tab" onclick="filterPanelType('new_claim',this)">
-      <i class="fa-solid fa-hand-holding" style="color:var(--info);"></i> Claims
-    </button>
-    <button class="notif-filter-tab" onclick="filterPanelType('new_announcement',this)">
-      <i class="fa-solid fa-bullhorn" style="color:var(--green-main);"></i> Announcements
-    </button>
-  </div>
-  <div class="notif-panel-body" id="notifList">
-    <div id="notifLoader" class="notif-loader">
-      <div class="notif-loader-row">
-        <div class="sk" style="width:36px;height:36px;border-radius:10px;flex-shrink:0;"></div>
-        <div style="flex:1;display:flex;flex-direction:column;gap:7px;">
-          <div class="sk" style="width:70%;height:10px;border-radius:5px;"></div>
-          <div class="sk" style="width:90%;height:9px;border-radius:5px;"></div>
+      <div id="evOpenBlock">
+        <p class="al-ev-check">Check the room before acting: the item is not in its zone, it was not just moved, and the camera view is not blocked.</p>
+        <div class="form-group">
+          <label class="form-label" for="evNote">Your note (optional)</label>
+          <textarea class="form-control" id="evNote" rows="2" placeholder="What you found in the room"></textarea>
+        </div>
+        <p class="al-ev-hint" id="evHint"></p>
+        <div class="modal-actions">
+          <button class="modal-btn dismiss" type="button" onclick="alAct('dismissed')" title="Close this alert as a false alarm. It moves to Dismissed, then to the archive after <?= MS_DISMISSED_ARCHIVE_DAYS ?> days."><i class="fa-solid fa-ban"></i> Dismiss</button>
+          <button class="modal-btn recover" type="button" onclick="alAct('recovered')"><i class="fa-solid fa-circle-check"></i> Recovered</button>
+          <button class="modal-btn confirm" type="button" id="evConfirmBtn" onclick="alAct('confirmed_missing')"><i class="fa-solid fa-triangle-exclamation"></i> Confirm missing</button>
+        </div>
+      </div>
+
+      <div id="evClosedBlock">
+        <p class="al-ev-check">This event is closed. You can still record your review of it.</p>
+        <div class="modal-actions al-review-btns">
+          <button class="modal-btn" type="button" onclick="alReview('verified')"><i class="fa-solid fa-circle-check"></i> Verified</button>
+          <button class="modal-btn" type="button" onclick="alReview('rejected')"><i class="fa-solid fa-ban"></i> False alarm</button>
+          <button class="modal-btn" type="button" onclick="alReview('needs_review')"><i class="fa-solid fa-flag"></i> Needs review</button>
         </div>
       </div>
     </div>
-    <div class="notif-empty" id="notifEmpty" style="display:none;">
-      <i class="fa-solid fa-bell-slash"></i>
-      <h4>All caught up!</h4>
-      <p>No new notifications.</p>
-    </div>
-  </div>
-  <div class="notif-panel-foot">
-    <span style="font-size:.7rem;color:var(--text-dim);" id="notifPanelTs">—</span>
-    <a href="notifications.php" style="font-family:var(--font-display);font-size:.7rem;font-weight:700;color:var(--green-main);text-decoration:none;">
-      View full history <i class="fa-solid fa-arrow-right" style="font-size:.6rem;"></i>
-    </a>
   </div>
 </div>
-<div class="notif-backdrop" id="notifBackdrop" onclick="toggleNotifPanel()"></div>
+<?php endif; ?>
+
 <div class="toast-stack" id="toastStack"></div>
-
-<script src="../assets/js/spotit.js"></script>
+<script src="<?= spotit_asset('js/spotit.js') ?>"></script>
+<?php if ($room): ?>
 <script>
-startLiveClock('liveClock');
+const AL_EVENTS = <?= json_encode((object)$rowsJs, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
+let alCurrent = null;
 
-/* -- Notification panel (matches current dashboard-admin.php convention) -- */
-function filterPanelType(type, btn) {
-  document.querySelectorAll('.notif-filter-tab').forEach(t => t.classList.remove('active'));
-  btn.classList.add('active');
-  loadNotifPanel(type || undefined);
-}
-function toggleNotifPanel() {
-  const panel    = document.getElementById('notifPanel');
-  const backdrop = document.getElementById('notifBackdrop');
-  window._notifPanelOpen = !window._notifPanelOpen;
-  panel.classList.toggle('open', window._notifPanelOpen);
-  backdrop.classList.toggle('open', window._notifPanelOpen);
-  if (window._notifPanelOpen) {
-    loadNotifPanel();
-    document.getElementById('notifPanelTs').textContent =
-      'Updated ' + new Date().toLocaleTimeString('en-PH', {hour12:true});
+// Like spotitFetch, but a refusal (HTTP 4xx with a JSON reason) keeps its message
+// instead of becoming null, so the toast can say why nothing was saved.
+async function alPost(url, opts) {
+  try {
+    const res = await fetch(url, { ...opts, headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-Token': window.SPOTIT_CSRF || '' } });
+    return await res.json().catch(() => ({ success: false, message: `The server answered ${res.status} without a reason.` }));
+  } catch (e) {
+    return { success: false, message: 'Could not reach the server. Check the connection and try again.' };
   }
 }
 
-/* ══════════════════════════════════════
-   SEARCH + FILTER PILLS
-══════════════════════════════════════ */
-let alScope = 'all';
-let alRoomFilter = null; // exact room_id, or null for no room filter (WEB-05)
-function alSetScope(btn) {
-  document.querySelectorAll('.filter-tab').forEach(t => t.classList.remove('active'));
-  btn.classList.add('active');
-  alScope = btn.dataset.scope;
-  alFilter();
+function alEsc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+function alSnap(fig, url, label, emptyText, caption) {
+  fig.innerHTML = url
+    ? `<button type="button" class="al-snap-img" title="Open full size"><img src="${alEsc(url)}" alt="${alEsc(label)}"/></button><figcaption>${alEsc(label)}</figcaption>`
+    : `<div class="al-snap-empty">${alEsc(emptyText)}</div><figcaption>${alEsc(label)}</figcaption>`;
+  const btn = fig.querySelector('.al-snap-img');
+  if (btn) {
+    btn.addEventListener('click', () => spotitOpenImage(url, `${label} · ${caption}`));
+    btn.querySelector('img').addEventListener('error', () => { fig.querySelector('.al-snap-img').outerHTML = '<div class="al-snap-empty">The image could not be loaded</div>'; });
+  }
 }
-function alClearRoomFilter() {
-  alRoomFilter = null;
-  document.getElementById('alRoomFilterChip').style.display = 'none';
+
+function alOpen(id) {
+  const ev = AL_EVENTS[id];
+  if (!ev) return;
+  alCurrent = ev;
+  document.getElementById('evTitle').textContent = `Event #${ev.id} · ${ev.zone}`;
+  const facts = [
+    ['Room', ev.room], ['Camera', ev.camera], ['Equipment', ev.item], ['ROI label', ev.zone],
+    ['State', ev.state], ['Detected', ev.detected], ['Last change', ev.updated || '—'], ['Review', ev.review],
+  ];
+  document.getElementById('evFacts').innerHTML = facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${alEsc(v)}</dd></div>`).join('');
+  const cap = `#${ev.id} ${ev.zone} · ${ev.room} ${ev.camera}`;
+  alSnap(document.getElementById('evSnapA'), ev.snapA, 'Snapshot A: item gone', 'No detection snapshot stored', cap);
+  // A recovered event's Snapshot B is the frame of the item back in its zone.
+  alSnap(document.getElementById('evSnapB'), ev.snapB,
+    ev.status === 'recovered' ? 'Snapshot B: item back (recovered)' : 'Snapshot B: later interaction',
+    ev.status === 'recovered' ? 'No recovered snapshot' : 'No follow-up snapshot', cap);
+  const rw = document.getElementById('evRewritten');
+  rw.hidden = !ev.snapA_rewritten;
+  rw.textContent = ev.snapA_rewritten ? `Snapshot A's file was written at ${ev.snapA_rewritten}, not at the time of this event, so it may show a later moment.` : '';
+  document.getElementById('evNotesWrap').hidden = !ev.notes;
+  document.getElementById('evNotes').textContent = ev.notes;
+
+  document.getElementById('evOpenBlock').hidden = !ev.open;
+  document.getElementById('evClosedBlock').hidden = ev.open;
+  document.getElementById('evNote').value = '';
+  document.getElementById('evHint').textContent = !ev.open ? '' : (ev.registered
+    ? 'Registered lab equipment: "Recovered" returns it to the lab. It is not added to Lost & Found.'
+    : 'Unregistered item: "Recovered" means it was found again. It goes to the Dispensing Room and is listed in Lost & Found for its owner to claim.');
+  // Already confirmed by a person: confirming again adds nothing.
+  document.getElementById('evConfirmBtn').hidden = ev.status === 'confirmed_missing' && ev.staff_confirmed;
+  openModal('evModal');
+}
+
+function alReloadWithout() {
   const url = new URL(location.href);
-  url.searchParams.delete('room');
-  history.replaceState(null, '', url);
-  alFilter();
-}
-// alerts.php?scope=cctv|offline|claim opens on that tab (the dashboard's
-// "Active Deviations" card links here — WEB-04). alerts.php?room=<id>, used
-// together with scope=cctv by the Room Status table's "Open Alerts" count
-// (WEB-05), narrows the list to exactly that room's rows — an EXACT match on
-// data-room, not the fuzzy text search below, so another room's alert can
-// never leak in just because its name/zone text happens to contain the code.
-document.addEventListener('DOMContentLoaded', () => {
-  const params = new URLSearchParams(location.search);
-  const scope = params.get('scope');
-  const tab = scope && document.querySelector(`.filter-tab[data-scope="${CSS.escape(scope)}"]`);
-  if (tab) alSetScope(tab);
-  const room = params.get('room');
-  if (room) {
-    alRoomFilter = room;
-    document.getElementById('alRoomFilterLabel').textContent = room;
-    document.getElementById('alRoomFilterChip').style.display = 'inline-flex';
-  }
-  alFilter();
-});
-function alFilter() {
-  const q = document.getElementById('alertSearch').value.trim().toLowerCase();
-  document.querySelectorAll('#alertTableBody .al-row').forEach(row => {
-    const matchesScope = (alScope === 'all') || (row.dataset.type === alScope);
-    const matchesRoom = !alRoomFilter || row.dataset.room === alRoomFilter;
-    const matchesSearch = !q || row.dataset.search.includes(q);
-    row.classList.toggle('al-hidden', !(matchesScope && matchesRoom && matchesSearch));
-  });
+  url.searchParams.delete('event');
+  location.href = url.toString();
 }
 
-/* ══════════════════════════════════════
-   VERIFY EVENT MODAL
-══════════════════════════════════════ */
-let alActiveDetectionId = null;
-function alOpenVerify(detectionId, room, zone, itemName, recoveredHint) {
-  alActiveDetectionId = detectionId;
-  document.getElementById('verifyModalTitle').textContent = `Verify Detection Event — ${itemName}`;
-  document.getElementById('verifyModalRoomZone').textContent = `${room} — ${zone}`;
-  document.getElementById('verifyNotes').value = '';
-  const hintBox = document.getElementById('verifyRecoveredHint');
-  if (recoveredHint) { hintBox.textContent = recoveredHint; hintBox.style.display = ''; }
-  else { hintBox.style.display = 'none'; }
-  openModal('verifyModal');
-}
-async function alStaffAction(status) {
-  if (!alActiveDetectionId) return;
-  const notes = document.getElementById('verifyNotes').value.trim();
-  const result = await spotitFetch('../auth/update_event_status.php', {
+async function alAct(status) {
+  const ev = alCurrent;
+  if (!ev) return;
+  const titles = { dismissed: 'Dismiss this alert?', recovered: 'Item recovered?', confirmed_missing: 'Confirm missing?' };
+  if (!(await spotitConfirm(ev.prompts[status] || '', { title: titles[status], ok: 'Confirm', cancel: 'Go back', danger: status === 'confirmed_missing' }))) return;
+  const r = await alPost('../auth/update_event_status.php', {
     method: 'POST',
-    body: new URLSearchParams({ detection_id: alActiveDetectionId, status, notes }),
+    body: new URLSearchParams({ detection_id: ev.id, status, notes: document.getElementById('evNote').value.trim() }),
   });
-  const messages = {
-    dismissed:         ['warn',    'Event dismissed as false alarm.'],
-    // 'recovered' means two different things depending on the item (see
-    // auth/event_kinds.php) — registered lab equipment goes back to the lab
-    // and is never claimable, while an unregistered item becomes claimable.
-    // A single generic toast hid that distinction; update_event_status.php
-    // already returns the right wording in result.message, so use it.
-    recovered:         ['success', (result && result.message) || 'Item marked as recovered.'],
-    confirmed_missing: ['error',   'Escalated — confirmed missing.'],
-  };
-  const [toastType, toastMsg] = messages[status] || ['info', 'Status updated.'];
-  if (result && result.success) {
-    showToast(toastType, toastMsg);
-    closeModal('verifyModal');
-    setTimeout(() => location.reload(), 900);
+  if (r && r.success) {
+    const done = { dismissed: 'Alert dismissed. It is now under Dismissed.', confirmed_missing: 'Recorded as confirmed missing.' };
+    showToast(status === 'confirmed_missing' ? 'warn' : 'success', (status === 'recovered' && r.message) || done[status] || 'Saved.');
+    closeModal('evModal');
+    setTimeout(alReloadWithout, 900);
   } else {
-    showToast('error', (result && result.message) || 'Failed to update event status.');
+    showToast('error', (r && r.message) || 'The change was not saved.');
   }
 }
 
-/* ══════════════════════════════════════
-   SNAPSHOT MODAL
-══════════════════════════════════════ */
-function alOpenSnapshot(urlA, urlB, title) {
-  document.getElementById('snapModalTitle').textContent = `CCTV Snapshot — ${title}`;
-  _alFillSnapBox('snapBoxA', urlA, 'Snapshot A — Baseline / Detection');
-  _alFillSnapBox('snapBoxB', urlB, 'Snapshot B — Interaction / Removal');
-  openModal('snapshotModal');
+async function alReview(value) {
+  const ev = alCurrent;
+  if (!ev) return;
+  const r = await alPost('../auth/validate_detection.php', {
+    method: 'POST',
+    body: new URLSearchParams({ detection_id: ev.id, validation_status: value }),
+  });
+  if (r && r.success) {
+    showToast('success', 'Review saved.');
+    closeModal('evModal');
+    setTimeout(alReloadWithout, 700);
+  } else {
+    showToast('error', (r && r.message) || 'The review was not saved.');
+  }
 }
-function _alFillSnapBox(boxId, url, label) {
-  const box = document.getElementById(boxId);
-  const isB = boxId === 'snapBoxB';
-  box.innerHTML = url
-    ? `<img src="${url}" alt="${label}" title="Open full size" style="cursor:zoom-in;" onerror="this.parentElement.innerHTML='<div class=al-snap-empty><i class=\\'fa-solid fa-triangle-exclamation\\'></i>Failed to load</div><div class=al-snap-label>${label}</div>'"/><div class="al-snap-label">${label}</div>`
-    : `<div class="al-snap-empty"><i class="fa-solid fa-image"></i>${isB ? 'No follow-up snapshot available' : 'No detection snapshot stored'}</div><div class="al-snap-label">${label}</div>`;
-  const img = box.querySelector('img');
-  if (img) img.addEventListener('click', () => spotitOpenImage(url, `${label} — ${document.getElementById('snapModalTitle').textContent.replace('CCTV Snapshot — ', '')}`));
-}
+
+// Opened from a notification (?event=<id>): show that event.
+(function () {
+  const id = <?= (int)$eventId ?>;
+  if (!id) return;
+  const row = document.getElementById('ev-' + id);
+  if (row) { row.scrollIntoView({ block: 'center' }); alOpen(id); }
+  else showToast('info', `Event #${id} is not listed here. It may belong to another room or be filtered out.`);
+})();
 </script>
+<?php endif; ?>
 </body>
 </html>

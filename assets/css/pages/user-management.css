@@ -1,0 +1,103 @@
+@import url('../variables.css');
+
+/* =============================================================
+   S.P.O.T.-IT — User Management (pages/user-management.php)
+   Same language as the Overview / Alerts: one summary strip, a quiet
+   filter row, a table with dividers only, colour only where it means
+   something (banned = red, archived = grey, admin role = green).
+   ============================================================= */
+.um-page { max-width: 1400px; }
+
+.um-stats {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0 0 16px;
+  background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden;
+}
+.um-stats > div { padding: 14px 20px; }
+.um-stats > div + div { border-left: 1px solid var(--border); }
+.um-stats dt { font-size: .72rem; font-weight: 700; color: var(--text-dim); text-transform: uppercase; letter-spacing: var(--tracking-label); }
+.um-stats dd { margin: 4px 0 0; font-family: var(--font-heading); font-size: 1.7rem; font-weight: 600; line-height: 1.05; color: var(--text-primary); }
+.um-stats .is-alert dd { color: var(--alert); }
+
+.um-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; margin-bottom: 12px; }
+.um-filters label { display: flex; flex-direction: column; gap: 4px; margin: 0; }
+.um-filters label > span { font-size: .72rem; font-weight: 600; color: var(--text-dim); }
+.um-filters select, .um-search input {
+  height: 38px; border-radius: var(--radius-sm); border: 1px solid var(--border-mid);
+  background: var(--bg-input); color: var(--text-primary); font-family: var(--font-body); font-size: .88rem;
+}
+.um-filters select { padding: 0 10px; min-width: 150px; }
+.um-search { position: relative; flex: 1 1 280px; justify-content: flex-end; }
+.um-search i { position: absolute; left: 12px; bottom: 12px; font-size: .8rem; color: var(--text-dim); }
+.um-search input { width: 100%; padding: 0 12px 0 34px; }
+.um-filters select:focus, .um-search input:focus { outline: none; border-color: var(--border-focus); box-shadow: 0 0 0 3px var(--green-glow); }
+.um-filters .btn { height: 38px; }
+.um-reset { align-self: center; font-size: .84rem; font-weight: 700; color: var(--green-main); text-decoration: none; }
+.um-reset:hover { text-decoration: underline; }
+.um-count { margin-left: auto; align-self: flex-end; line-height: 38px; font-size: .84rem; color: var(--text-dim); }
+
+.um-table-wrap { background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius-lg); overflow-x: auto; overflow-y: visible; }
+.um-table { width: 100%; border-collapse: collapse; font-size: .86rem; }
+.um-table th { text-align: left; padding: 11px 14px; font-size: .72rem; font-weight: 700; color: var(--text-dim); border-bottom: 1px solid var(--border-mid); white-space: nowrap; }
+.um-table td { padding: 11px 14px; border-bottom: 1px solid var(--border); vertical-align: middle; color: var(--text-primary); }
+.um-table tr:last-child td { border-bottom: 0; }
+.um-table tbody tr:hover td { background: var(--bg-base); }
+.um-table tr.is-deleted td { color: var(--text-dim); }
+.um-table small { display: block; font-size: .76rem; color: var(--text-dim); }
+
+.um-who { display: flex; align-items: center; gap: 10px; min-width: 220px; }
+.um-who b { font-weight: 700; }
+.um-avatar {
+  width: 32px; height: 32px; flex: none; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  background: var(--green-pale); color: var(--green-dark); font-weight: 700; font-size: .82rem;
+}
+
+tr.is-deleted .um-avatar, tr.is-archived .um-avatar { background: var(--bg-base); color: var(--text-dim); }
+tr.is-banned .um-avatar { background: var(--alert-bg); color: var(--alert); }
+.um-you { font-style: normal; font-size: .68rem; font-weight: 700; color: var(--green-main); background: var(--green-pale); padding: 1px 6px; border-radius: 999px; margin-left: 4px; }
+.um-mono { font-family: var(--font-mono); font-size: .82rem; white-space: nowrap; }
+.um-role { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: .74rem; font-weight: 700; white-space: nowrap; }
+.um-role.is-admin { background: var(--green-pale); color: var(--green-dark); }
+.um-role.is-student { background: var(--bg-base); color: var(--text-muted); border: 1px solid var(--border); }
+
+.um-status { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; white-space: nowrap; }
+.um-status .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.um-status.is-active   { color: var(--ok); }
+.um-status.is-archived { color: var(--text-muted); }
+.um-status.is-banned   { color: var(--alert); }
+.um-status.is-deleted  { color: var(--text-dim); }
+.um-reason { max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.um-when { white-space: nowrap; font-size: .82rem; color: var(--text-muted); }
+.um-act { text-align: right; white-space: nowrap; }
+.um-sub { font-size: .78rem; color: var(--text-dim); }
+
+/* Manage menu */
+.um-menu { position: relative; display: inline-block; }
+.um-menu summary { list-style: none; cursor: pointer; }
+.um-menu summary::-webkit-details-marker { display: none; }
+.um-menu summary i { font-size: .6rem; margin-left: 2px; }
+.um-menu-list {
+  position: fixed; z-index: 1050; min-width: 190px; padding: 6px;
+  display: flex; flex-direction: column; gap: 2px; text-align: left;
+  background: var(--bg-surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow-md);
+}
+.um-menu-list button {
+  display: flex; align-items: center; gap: 9px; width: 100%; padding: 8px 10px; border: 0; border-radius: 7px;
+  background: none; color: var(--text-primary); font-family: var(--font-body); font-size: .84rem; text-align: left; cursor: pointer;
+}
+.um-menu-list button i { width: 14px; color: var(--text-dim); }
+.um-menu-list button:hover { background: var(--green-pale); }
+.um-menu-list button.is-danger { color: var(--alert); }
+.um-menu-list button.is-danger i { color: var(--alert); }
+.um-menu-list button.is-danger:hover { background: var(--alert-bg); }
+
+.um-empty { padding: 28px; text-align: center; color: var(--text-dim); font-size: .9rem; }
+.um-note { display: flex; gap: 8px; margin: 12px 0 0; font-size: .8rem; color: var(--text-dim); }
+.um-modal-text { font-size: .86rem; color: var(--text-muted); margin: 0 0 12px; }
+
+@media (max-width: 560px) {
+  .um-stats > div { padding: 12px 14px; }
+  .um-stats dd { font-size: 1.4rem; }
+}
+@media (max-width: 760px) {
+  .um-count { margin-left: 0; }
+}

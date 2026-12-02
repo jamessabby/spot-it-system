@@ -5,10 +5,8 @@
  *
  * POST { email, reset_token, password, confirm_password, csrf_token }.
  *
- * This is the endpoint that actually changes a credential. Before 2026-08-22
- * pages/forgot-password.php's final step never read the new password from the
- * DOM and never transmitted it anywhere — it just advanced to a success screen
- * while the password stayed exactly as it was.
+ * This is the endpoint that actually changes the credential; the page shows
+ * success only after it answers.
  *
  * MICROSERVICES: spotit_auth_db only.
  */
@@ -42,17 +40,10 @@ if (!$email || !preg_match('/^[a-f0-9]{64}$/', $token)) {
 // Enforced server-side, matching the requirement checklist the page shows.
 // The old page displayed those four rules and enforced none of them anywhere
 // that mattered.
-if (strlen($password) < 8) {
-    ms_json(['success' => false, 'message' => 'Password must be at least 8 characters.']);
-}
-if (!preg_match('/[A-Z]/', $password)) {
-    ms_json(['success' => false, 'message' => 'Password must contain an uppercase letter.']);
-}
-if (!preg_match('/\d/', $password)) {
-    ms_json(['success' => false, 'message' => 'Password must contain a number.']);
-}
-if (!preg_match('/[^A-Za-z0-9]/', $password)) {
-    ms_json(['success' => false, 'message' => 'Password must contain a special character.']);
+// Rules live in config/security.php (spotit_password_problem) so signup and
+// reset can never disagree again.
+if ($problem = spotit_password_problem($password)) {
+    ms_json(['success' => false, 'message' => $problem]);
 }
 if ($password !== $confirm) {
     ms_json(['success' => false, 'message' => 'Passwords do not match.']);
@@ -104,9 +95,9 @@ try {
 
     try {
         $monitorPdo->prepare(
-            "INSERT INTO monitoring_logs (event_type, event_message, logged_at)
-             VALUES ('password_reset', ?, NOW())"
-        )->execute(["Password reset completed for {$email}"]);
+            "INSERT INTO monitoring_logs (event_type, event_message, triggered_by, logged_at)
+             VALUES ('password_reset', ?, ?, NOW())"
+        )->execute(["Password reset completed for {$email}", (int)$user['id']]);
     } catch (Throwable $e) { /* non-critical */ }
 
     ms_json(['success' => true, 'message' => 'Password updated. You can sign in with your new password.']);

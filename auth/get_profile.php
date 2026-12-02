@@ -38,10 +38,10 @@ try {
     }
 
     $profileStmt = $userPdo->prepare(
-        'SELECT phone, course, year_level FROM user_profiles WHERE user_id = ? LIMIT 1'
+        'SELECT phone, course, year_level, profile_pic FROM user_profiles WHERE user_id = ? LIMIT 1'
     );
     $profileStmt->execute([$userId]);
-    $profile = $profileStmt->fetch() ?: ['phone' => null, 'course' => null, 'year_level' => null];
+    $profile = $profileStmt->fetch() ?: ['phone' => null, 'course' => null, 'year_level' => null, 'profile_pic' => null];
 
     $claimsStmt = $lfPdo->prepare('SELECT COUNT(*) FROM claims WHERE user_id = ?');
     $claimsStmt->execute([$userId]);
@@ -66,6 +66,7 @@ try {
             'phone'             => $profile['phone'],
             'course'            => $profile['course'],
             'year_level'        => $profile['year_level'],
+            'avatar_url'        => $profile['profile_pic'] ? '../' . $profile['profile_pic'] : null,
             'role'              => $user['role'],
             'auth_provider'     => $user['auth_provider'],
             'is_active'         => (bool) $user['is_active'],

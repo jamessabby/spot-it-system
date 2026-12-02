@@ -1,0 +1,32 @@
+[
+    {
+        "label": "L_zone_1",
+        "tier": "tier2",
+        "x": 220,
+        "y": 208,
+        "w": 301,
+        "h": 99,
+        "frame_w": 1152,
+        "frame_h": 648
+    },
+    {
+        "label": "L_zone_2",
+        "tier": "tier2",
+        "x": 480,
+        "y": 448,
+        "w": 109,
+        "h": 83,
+        "frame_w": 1152,
+        "frame_h": 648
+    },
+    {
+        "label": "L_zone_3",
+        "tier": "tier2",
+        "x": 65,
+        "y": 399,
+        "w": 266,
+        "h": 144,
+        "frame_w": 1152,
+        "frame_h": 648
+    }
+]

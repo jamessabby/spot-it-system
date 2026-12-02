@@ -10,7 +10,11 @@
  *
  * Enforces max nesting depth of 5.
  * Increments forum_posts.comment_count.
- * MICROSERVICES: Writes to spotit_community_db only.
+ * comments only on visible (approved, not removed) posts, 1000
+ * characters max; the post's author is notified ("Your post has a new
+ * comment"), never about their own comment; the reply carries the comment so
+ * the feed shows it at once (other viewers get it from auth/feed_live.php).
+ * MICROSERVICES: Writes to spotit_community_db; notification → auth DB.
  */
 require_once __DIR__ . '/service_bootstrap.php';
 require_once __DIR__ . '/../services/community/db.php';
@@ -34,12 +38,16 @@ $content      = trim($_POST['content']             ?? '');
 $parentId     = (int)($_POST['parent_comment_id']  ?? 0) ?: null;
 
 if (!$postId || !$content) {
-    ms_json(['success' => false, 'message' => 'post_id and content are required.']);
+    ms_json(['success' => false, 'message' => 'Write a comment first.']);
+}
+if (mb_strlen($content) > 1000) {
+    ms_json(['success' => false, 'message' => 'Comments can be up to 1000 characters.']);
 }
 
 // Verify post exists and is not locked
 $postStmt = $communityPdo->prepare(
-    "SELECT post_id, is_locked FROM forum_posts WHERE post_id = ? AND is_removed = 0 LIMIT 1"
+    "SELECT post_id, is_locked, user_id, content, category FROM forum_posts
+      WHERE post_id = ? AND is_removed = 0 AND moderation_status = 'approved' LIMIT 1"
 );
 $postStmt->execute([$postId]);
 $post = $postStmt->fetch();
@@ -94,8 +102,19 @@ try {
 
     $communityPdo->commit();
 
+    if ((int)$post['user_id'] !== $userId) {
+        try {
+            $isListing = in_array($post['category'], ['found_item', 'lost_and_found'], true);
+            ms_notify($authPdo, [(int)$post['user_id']], 'post_comment', 'Your post has a new comment',
+                $userName . ': "' . mb_strimwidth(preg_replace('/\s+/', ' ', $content), 0, 80, '…') . '"',
+                0, '', 0, $isListing ? 'lost-thread.php?tab=listings' : 'forum.php?post=' . $postId);
+        } catch (Throwable $e) { /* non-critical */ }
+    }
+
     ms_json([
         'success'    => true,
+        'comment'    => ['id' => $commentId, 'user_id' => $userId, 'author' => $userName, 'role' => $userRole,
+                         'text' => $content, 'created_at' => date('Y-m-d H:i:s'), 'is_removed' => 0],
         'comment_id' => $commentId,
         'depth'      => $depth,
         'author'     => $userName,

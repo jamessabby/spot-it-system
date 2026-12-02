@@ -16,7 +16,7 @@
  * NOT the same flag as is_active:
  *   is_active  = row lifecycle  (0 = soft-deleted, hidden everywhere)
  *   is_enabled = service state  (0 = parked by an admin, still listed and editable)
- * See services/migration_room_enabled.sql for the full reasoning.
+ * See database/migrations/06_room_enabled.sql for the full reasoning.
  */
 require_once __DIR__ . '/service_bootstrap.php';
 
@@ -97,7 +97,7 @@ try {
     // drop to STANDBY on its next poll because get_room_camera.php now refuses
     // to hand out credentials for a disabled room.
     $detectorOnThisRoom = false;
-    $modeFile = __DIR__ . '/../detection_mode.json';
+    $modeFile = __DIR__ . '/../data/detection_mode.json';
     if ($enabled === 0 && is_readable($modeFile)) {
         $mode = json_decode((string)file_get_contents($modeFile), true);
         $detectorOnThisRoom = is_array($mode)

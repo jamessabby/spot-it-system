@@ -13,7 +13,13 @@
  *   - Same vote exists → DELETE (un-vote), decrement tally
  *   - Opposite vote exists → UPDATE to new type, adjust both tallies
  *
- * MICROSERVICES: Writes to spotit_community_db (votes + denormalised tallies).
+ * Upvote milestones (migration 19): when a post first reaches
+ * 5 / 10 / 25 / 50 / 100 upvotes its author is told ("Your post has reached 5
+ * upvotes"). forum_posts.upvote_milestone remembers the last one sent, so
+ * votes going down and up again never repeat a notification.
+ *
+ * MICROSERVICES: Writes to spotit_community_db (votes + denormalised tallies);
+ * milestone notification → auth DB.
  */
 require_once __DIR__ . '/service_bootstrap.php';
 require_once __DIR__ . '/../services/community/db.php';
@@ -28,6 +34,8 @@ ms_require_auth('../pages/login.php');
 spotit_require_csrf();
 
 $communityPdo = getCommunityDB();
+// Declared before use: a PHP const only exists once its line has run.
+const VOTE_MILESTONES = [5, 10, 25, 50, 100];
 $userId      = (int)$_SESSION['user_id'];
 $targetType  = trim($_POST['target_type'] ?? '');
 $targetId    = (int)($_POST['target_id']  ?? 0);
@@ -38,6 +46,16 @@ if (!in_array($targetType, ['post','comment'], true) || !$targetId || !in_array(
 }
 
 $isPost = $targetType === 'post';
+
+// Only visible posts (and comments on them) can be voted on.
+$vis = $communityPdo->prepare($isPost
+    ? "SELECT 1 FROM forum_posts WHERE post_id = ? AND is_removed = 0 AND moderation_status = 'approved'"
+    : "SELECT 1 FROM forum_comments c JOIN forum_posts p ON p.post_id = c.post_id
+        WHERE c.comment_id = ? AND c.is_removed = 0 AND p.is_removed = 0 AND p.moderation_status = 'approved'");
+$vis->execute([$targetId]);
+if (!$vis->fetchColumn()) {
+    ms_json(['success' => false, 'message' => 'This post is no longer available.'], 404);
+}
 
 // Check existing vote
 $existingStmt = $communityPdo->prepare(
@@ -86,6 +104,12 @@ try {
     // Return updated counts
     $row = _getCounts($communityPdo, $targetType, $targetId);
 
+    // The vote is saved; a notification problem must never turn it into an error.
+    if ($isPost && $newVote === 1) {
+        try { _notifyMilestone($communityPdo, $authPdo, $targetId, (int)$row['upvotes'], $userId); }
+        catch (Throwable $ignored) {}
+    }
+
     ms_json([
         'success'   => true,
         'target'    => $targetType,
@@ -97,8 +121,10 @@ try {
     ]);
 
 } catch (Throwable $e) {
-    $communityPdo->rollBack();
-    ms_json(['success' => false, 'message' => 'Vote failed.', 'detail' => $e->getMessage()], 500);
+    // Undo only a transaction that is still open — after commit() there is none,
+    // and rollBack() would then throw and hide the real error.
+    if ($communityPdo->inTransaction()) $communityPdo->rollBack();
+    ms_json(['success' => false, 'message' => 'Vote failed.'], 500);
 }
 
 /**
@@ -121,6 +147,26 @@ function _updateTally(PDO $pdo, string $type, int $id, int $newType, int $oldTyp
              downvotes = GREATEST(0, downvotes + ?)
          WHERE {$pk} = ?"
     )->execute([$upAdj, $downAdj, $id]);
+}
+
+function _notifyMilestone(PDO $pdo, PDO $authPdo, int $postId, int $upvotes, int $voterId): void {
+    $reached = 0;
+    foreach (VOTE_MILESTONES as $m) if ($upvotes >= $m) $reached = $m;
+    if (!$reached) return;
+    // Claim the milestone in one statement, so two simultaneous votes cannot both send it.
+    $st = $pdo->prepare("UPDATE forum_posts SET upvote_milestone = ? WHERE post_id = ? AND upvote_milestone < ?");
+    try { $st->execute([$reached, $postId, $reached]); } catch (Throwable $e) { return; }   // before migration 19
+    if ($st->rowCount() !== 1) return;
+    $p = $pdo->prepare("SELECT user_id, title, category FROM forum_posts WHERE post_id = ?");
+    $p->execute([$postId]);
+    $post = $p->fetch();
+    if (!$post || (int)$post['user_id'] === $voterId) return;
+    $isListing = in_array($post['category'], ['found_item', 'lost_and_found'], true);
+    try {
+        ms_notify($authPdo, [(int)$post['user_id']], 'post_upvotes', "Your post has reached {$reached} upvotes",
+            '"' . mb_strimwidth($post['title'], 0, 70, '…') . "\" now has {$upvotes} upvotes.",
+            0, '', 0, $isListing ? 'lost-thread.php?tab=listings' : 'forum.php?post=' . $postId);
+    } catch (Throwable $e) { /* non-critical */ }
 }
 
 function _getCounts(PDO $pdo, string $type, int $id): array {

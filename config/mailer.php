@@ -6,11 +6,8 @@
  * Loaded by config/env.php. One entry point: spotit_mail().
  *
  * WHY THIS EXISTS
- * Until 2026-08-22 no code in this repo had ever sent an email. The six MAIL_*
- * constants in env.php were read by zero files, there was no PHPMailer, no
- * composer and no vendor/ directory. Consequently signup had no verification
- * (accounts were live the instant they were created) and password reset was a
- * client-side mock that told users it had worked while changing nothing.
+ * Sends the system's email (sign-up verification codes, password reset) through
+ * the driver chosen by MAIL_DRIVER in env.php, with no Composer dependency.
  *
  * THREE DRIVERS, chosen with MAIL_DRIVER in config/env.local.php:
  *

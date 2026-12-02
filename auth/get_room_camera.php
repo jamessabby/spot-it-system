@@ -7,12 +7,15 @@
  * Accessible by Python daemon (API Key auth) or Admin session.
  */
 require_once __DIR__ . '/service_bootstrap.php';
+require_once __DIR__ . '/detector_state.php';
 header('Content-Type: application/json; charset=utf-8');
 
 $apiKey = $_SERVER['HTTP_X_API_KEY'] ?? $_GET['api_key'] ?? '';
 $isValidKey = false;
 if ($apiKey !== '') {
-    $expectedKey = getenv('SPOTIT_DETECTION_KEY') ?: 'CHANGE_ME_DETECTION_KEY';
+    // The configured key (env.php -> env.local.php), same as every other detector
+    // endpoint. Reading getenv() directly ignored env.local.php's real key.
+    $expectedKey = SPOTIT_DETECTION_KEY;
     $isValidKey = hash_equals($expectedKey, $apiKey);
 }
 
@@ -20,15 +23,26 @@ if (!$isValidKey && !in_array($_SESSION['user_role'] ?? '', ['staff', 'admin'], 
     ms_json(['success' => false, 'message' => 'Unauthorized'], 403);
 }
 
-$roomId = strtoupper(trim($_GET['room_id'] ?? ''));
+// Camera 2: asked for as camera=2, or with the camera-2 key
+// "<ROOM>_CAM02". Without either, this answers exactly as before (camera 1).
+[$roomId, $camera] = detector_parse_key($_GET['room_id'] ?? '');
+if ($camera === 1) $camera = detector_camera_param();
 if ($roomId === '') {
     ms_json(['success' => false, 'message' => 'room_id required'], 400);
 }
 
 try {
-    $stmt = $monitorPdo->prepare("SELECT camera_ip, camera_user, camera_pass, is_enabled FROM rooms WHERE room_id = ? LIMIT 1");
+    $stmt = $monitorPdo->prepare("SELECT camera_ip, camera_user, camera_pass, camera2_ip, camera2_user, camera2_pass,
+                                         camera_count, is_enabled FROM rooms WHERE room_id = ? LIMIT 1");
     $stmt->execute([$roomId]);
     $room = $stmt->fetch(PDO::FETCH_ASSOC);
+    if ($room && $camera === 2) {
+        // Camera 2 exists only while the room is set to 2 cameras.
+        $two = (int)$room['camera_count'] === 2;
+        $room['camera_ip']   = $two ? $room['camera2_ip'] : null;
+        $room['camera_user'] = $room['camera2_user'];
+        $room['camera_pass'] = $room['camera2_pass'];
+    }
 
     if (!$room) {
         ms_json(['success' => false, 'message' => 'Room not found'], 404);

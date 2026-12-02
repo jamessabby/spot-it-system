@@ -1,0 +1,29 @@
+{
+    "mode": "testing",
+    "tracking_mode": "registered",
+    "reset_paused": true,
+    "reset_rois": true,
+    "reset_timestamp": 1795621283,
+    "updated_at": "2026-12-01 15:18:25",
+    "room_id": "MLH304",
+    "pipeline": "gatekeeper",
+    "clear_alerts": false,
+    "clear_alerts_timestamp": 1793679015,
+    "timer_mode": "production_speed",
+    "display_filter": {
+        "room_id": "MLH305",
+        "name": "Keyboard",
+        "keywords": [
+            "keyboard",
+            "kb"
+        ],
+        "labels": [
+            "keyboard_1",
+            "keyboard_2",
+            "keyboard_3",
+            "keyboard_4"
+        ]
+    },
+    "reset_signal_id": "500a4a264b4f",
+    "reset_signal_room": "MLH304"
+}

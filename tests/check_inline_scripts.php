@@ -11,6 +11,14 @@
  * (event log tabs, event pop-up, staff actions) was silently undefined. PHP lint
  * cannot see this, so this checks the page source structurally. It reads files
  * only; no database or session is used.
+ *
+ * Second check (2026-11-23), needs Node.js on PATH (skipped with a note if not):
+ * every inline script must be valid JavaScript. camera-setup.php had
+ * 'Auto-scan needs this room's detector…' — the apostrophe ended the string,
+ * the browser threw a SyntaxError and dropped the whole block, so the live
+ * calibration feed, Capture Baseline, Setup ROI Zones and the room picker
+ * were all dead. PHP echo tags are replaced by 0 and other PHP blocks removed
+ * before `node --check`, so this sees what the browser would see.
  */
 if (PHP_SAPI !== 'cli') {
     http_response_code(404);
@@ -48,4 +56,33 @@ foreach ($pages as $file) {
     }
 }
 echo count($pages) . " pages checked, {$problems} with unclosed or nested <script> tags\n";
-exit($problems ? 1 : 0);
+
+// ── JavaScript syntax of each inline script ──────────────────────────────────
+$jsBad = 0;
+exec('node --version 2>&1', $nv, $rc);
+if ($rc !== 0) {
+    echo "  NOTE  Node.js not found: JavaScript syntax check skipped\n";
+} else {
+    $tmp = sys_get_temp_dir() . '/spotit_jscheck_' . getmypid() . '.js';   // node needs a .js name
+    $checked = 0;
+    foreach (array_merge($pages, glob(__DIR__ . '/../pages/partials/*.php')) as $file) {
+        $src = preg_replace('/<\?=.*?\?>/s', '0', file_get_contents($file));
+        $src = preg_replace('/<\?php.*?(\?>|$)/s', '', $src);
+        preg_match_all('#<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>#is', $src, $m);
+        foreach ($m[1] as $i => $js) {
+            if (trim($js) === '') continue;
+            $checked++;
+            file_put_contents($tmp, $js);
+            $out = [];
+            exec('node --check ' . escapeshellarg($tmp) . ' 2>&1', $out, $rc);
+            if ($rc !== 0) {
+                $jsBad++;
+                $err = implode(' ', array_filter($out, fn($l) => str_contains($l, 'Error')));
+                echo '  FAIL  ' . basename($file) . " inline script #{$i}: {$err}\n";
+            }
+        }
+    }
+    @unlink($tmp);
+    echo "{$checked} inline scripts syntax-checked, {$jsBad} invalid\n";
+}
+exit(($problems || $jsBad) ? 1 : 0);

@@ -325,6 +325,11 @@
     if (overlayEl)   overlayEl.classList.remove('active');
     if (spotlightEl) spotlightEl.style.display = 'none';
     if (tooltipEl)   tooltipEl.classList.remove('visible');
+    // The welcome modal is separate from the tour overlay, so close it here too,
+    // or "Skip for now" would leave it on screen.
+    document.querySelectorAll('.tour-welcome-overlay').forEach((w) => {
+      w.classList.remove('active'); setTimeout(() => w.remove(), 300);
+    });
     setTimeout(() => {
       overlayEl?.remove();
       spotlightEl?.remove();

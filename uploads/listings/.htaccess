@@ -1,0 +1,15 @@
+# Lost & Found listing photos (2026-11-24). Never served directly: a pending
+# listing's photos are private to its author and admins, so every request goes
+# through auth/listing_image.php, which checks that.
+# A <FilesMatch> (not a bare Require) on purpose: uploads/.htaccess grants images
+# with a <FilesMatch>, and Apache applies <FilesMatch> blocks after directory
+# rules — a bare "Require all denied" here was overridden by it (tested: 200).
+<FilesMatch ".*">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Order Allow,Deny
+    Deny from all
+  </IfModule>
+</FilesMatch>

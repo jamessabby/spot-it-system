@@ -5,16 +5,6 @@
  *
  * POST endpoint. Returns JSON. Admin/staff only.
  *
- * Phase 2A: pages/surrender-log.php's "Record Surrender" button called an
- * undefined recordSurrender() with no handler behind it at all — the modal
- * always closed with a toast regardless of whether anything was saved. This
- * is the real handler: it both logs the physical hand-off in surrender_logs
- * (the audit record this page exists to keep) and creates the matching
- * recovered_items row with status='recovered', the exact state the CCTV-auto
- * path (auth/update_event_status.php) already uses to make an item claimable.
- * No new "publish" step is introduced — a manual surrender becomes claimable
- * the same instant a CCTV recovery does, through the same existing column.
- *
  * MICROSERVICES: Writes to spotit_lf_db (recovered_items, surrender_logs).
  * Logs to spotit_monitor_db.monitoring_logs (non-critical, best effort).
  */
@@ -68,11 +58,24 @@ if (mb_strlen($surrenderedBy) > 200) {
 
 // Manually surrendered items have no camera room — a fixed, non-FK label
 // (room_id is denormalized display text everywhere it's read, never joined;
-// see services/lostfound/schema.sql's own note on this).
+// see database/schema/lostfound.sql's own note on this).
 $ROOM_LABEL = 'SURRENDER';
 // item_type has no dedicated UI field; fall back to a trimmed description so
 // claiming-station.php's "name" column is never blank for a manual surrender.
 $itemType = mb_substr($itemDescription, 0, 60);
+
+// Optional fields from the Claiming Station walk-in form, the
+// same details staff write on the paper slip. All optional, so the older
+// Surrender Log form keeps working unchanged.
+$itemName = mb_substr(trim($_POST['item_name'] ?? ''), 0, 100);
+if ($itemName !== '') $itemType = $itemName;
+$roomIn = strtoupper(preg_replace('/[^A-Za-z0-9_\-]/', '', (string)($_POST['room_id'] ?? '')));
+if ($roomIn !== '') $ROOM_LABEL = mb_substr($roomIn, 0, 20);
+$surrendererId = spotit_normalize_student_id((string)($_POST['surrenderer_id'] ?? ''));
+if ($surrendererId !== '' && ($problem = spotit_student_id_problem($surrendererId))) {
+    ms_json(['success' => false, 'message' => $problem]);
+}
+$surrSource = in_array($_POST['source'] ?? '', ['student', 'staff', 'faculty'], true) ? $_POST['source'] : 'student';
 
 try {
     $lfPdo->beginTransaction();
@@ -99,15 +102,17 @@ try {
 
     $lfPdo->prepare(
         "INSERT INTO surrender_logs
-           (recovery_id, surrendered_by, item_description, room_id,
+           (recovery_id, surrendered_by, surrenderer_id, item_description, room_id,
             staff_accepted_by, surrendered_at, source)
-         VALUES (?, ?, ?, ?, ?, NOW(), 'student')"
+         VALUES (?, ?, ?, ?, ?, ?, NOW(), ?)"
     )->execute([
         $recoveryId,
         $surrenderedBy,
+        $surrendererId !== '' ? $surrendererId : null,
         $itemDescription,
         $ROOM_LABEL,
         $userId,
+        $surrSource,
     ]);
     $surrenderId = (int) $lfPdo->lastInsertId();
 

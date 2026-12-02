@@ -1,4 +1,4 @@
-"""Tests for yolo_detector.py (read-only: reads the DESK baseline, writes nothing).
+"""Tests for yolo_detector.py (read-only: reads the tests/fixtures desk photo, writes nothing).
 
     python -I tests/test_yolo_helpers.py
 """
@@ -7,7 +7,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
-sys.path.insert(0, REPO)
+sys.path.insert(0, os.path.join(REPO, "detector"))
 from yolo_detector import YoloDetector, classes_for_label, overlap_frac, iou  # noqa: E402
 
 passed = failed = 0
@@ -37,8 +37,8 @@ check("disjoint -> 0", overlap_frac((0, 0, 5, 5), (10, 10, 20, 20)), 0.0)
 check("identical box/ROI IoU -> 1", round(iou((10, 10, 30, 30), (10, 10, 20, 20)), 6), 1.0)
 
 print("== Real detection on the DESK baseline (model required)")
-model = os.path.join(REPO, "models", "yolox_s.onnx")
-ref = os.path.join(REPO, "photos", "ref_image.jpg")
+model = os.path.join(REPO, "detector", "models", "yolox_s.onnx")
+ref = os.path.join(REPO, "tests", "fixtures", "desk_baseline.jpg")
 if os.path.exists(model) and os.path.exists(ref):
     import cv2
     det = YoloDetector(model, conf=0.30)

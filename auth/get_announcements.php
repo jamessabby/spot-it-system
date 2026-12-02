@@ -29,16 +29,14 @@ $offset       = (int)($_GET['offset'] ?? 0);
 // ── Unread count for sidebar badge ────────────────────────────────────────────
 if ($unreadOnly) {
     try {
-        $lastViewStmt = $authPdo->prepare(
-            "SELECT last_viewed_announcements FROM user_activity WHERE user_id = ? LIMIT 1"
-        );
-        $lastViewStmt->execute([$userId]);
-        $lastView = $lastViewStmt->fetchColumn() ?: date('Y-m-d H:i:s', strtotime('-7 days'));
-
+        // Read receipts (migration 11): unread = published and never opened.
         $cStmt = $communityPdo->prepare(
-            "SELECT COUNT(*) FROM announcements WHERE created_at > ? AND is_published = 1"
+            "SELECT COUNT(*) FROM announcements a
+              WHERE a.is_published = 1
+                AND NOT EXISTS (SELECT 1 FROM announcement_reads r
+                                 WHERE r.announcement_id = a.announcement_id AND r.user_id = ?)"
         );
-        $cStmt->execute([$lastView]);
+        $cStmt->execute([$userId]);
         $unreadCount = (int)$cStmt->fetchColumn();
 
         ms_json(['success' => true, 'unread_count' => $unreadCount]);
@@ -75,15 +73,6 @@ try {
     $countStmt = $communityPdo->prepare("SELECT COUNT(*) FROM announcements WHERE {$whereSQL}");
     $countStmt->execute(array_slice($params, 0, -2));
     $total = (int)$countStmt->fetchColumn();
-
-    // Update last_viewed_announcements for this user
-    try {
-        $authPdo->prepare(
-            "INSERT INTO user_activity (user_id, last_viewed_announcements, updated_at)
-             VALUES (?, NOW(), NOW())
-             ON DUPLICATE KEY UPDATE last_viewed_announcements = NOW(), updated_at = NOW()"
-        )->execute([$userId]);
-    } catch (Throwable $e) { /* non-critical */ }
 
     ms_json([
         'success'       => true,

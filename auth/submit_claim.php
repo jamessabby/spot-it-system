@@ -32,8 +32,9 @@ if (!$recovery_id || !$claimant || !$univ_id || !$description) {
     ms_json(['success' => false, 'message' => 'All required fields must be filled.']);
 }
 
-if (!preg_match('/^\d{4}-\d{4,6}$/', $univ_id)) {
-    ms_json(['success' => false, 'message' => 'Invalid university ID format. Use YYYY-NNNNN.']);
+$univ_id = spotit_normalize_student_id($univ_id);
+if ($problem = spotit_student_id_problem($univ_id)) {
+    ms_json(['success' => false, 'message' => $problem]);
 }
 
 // ── Validate item is available ────────────────────────────────────────────────

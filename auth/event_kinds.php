@@ -84,7 +84,7 @@ function ms_recovery_plan(string $kind, string $newStatus, bool $alreadyInLostFo
     return [
         'create_claimable' => true,
         'notify_students'  => true,
-        'log' => 'Unregistered item taken into staff custody — now claimable in lost & found.',
+        'log' => 'Unregistered item recovered (found again) — at the Dispensing Room, claimable in Lost & Found.',
     ];
 }
 
@@ -160,8 +160,8 @@ function ms_action_prompt(string $kind, string $status, string $zone): ?string
     $zone = $zone !== '' ? $zone : 'this item';
     return match ($status) {
         'recovered' => $kind === EVENT_KIND_REGISTERED
-            ? "Mark '{$zone}' as found and returned to the lab?\n\nThis is registered lab equipment: it will NOT be added to Lost & Found and cannot be claimed by students."
-            : "Confirm that staff have physically taken '{$zone}' into custody?\n\nIt will be added to Lost & Found and become claimable by its owner.",
+            ? "Has '{$zone}' been found and returned to the lab?\n\nThis is registered lab equipment: it will NOT be added to Lost & Found and cannot be claimed by students."
+            : "Mark '{$zone}' as recovered (found again)?\n\nIt goes to the Dispensing Room and is listed in Lost & Found for its owner to claim.",
         'dismissed' => "Dismiss the alert for '{$zone}' as a false alarm?",
         'confirmed_missing' => "Confirm that '{$zone}' has been checked in person and is missing?\n\nThis records you as the staff member who confirmed it.",
         default => null,
@@ -170,9 +170,7 @@ function ms_action_prompt(string $kind, string $status, string $zone): ?string
 
 /**
  * Pure: colour class for a monitoring_logs.event_type. Shared by
- * get_inventory_status.php and inventory-monitor.php — the page used to call
- * the endpoint's private copy, which it never loads, so its whole data load
- * threw and the page showed "No detection log records found".
+ * get_inventory_status.php and inventory-monitor.php, so both use one definition.
  */
 function ms_log_event_color(string $type): string
 {

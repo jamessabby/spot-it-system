@@ -13,7 +13,7 @@
  * It is also the ONLY way the dashboard can give the detector an instruction,
  * because the school's NAT means this server can never call the detector. Hence
  * `commands`: the UI leaves a note here, and the detector picks it up on its
- * next poll. See md_files/DEPLOYMENT_GUIDE.md.
+ * next poll. See docs/DEPLOYMENT_GUIDE.md.
  *
  * Response contract (main.py depends on these names):
  *   mode, tracking_mode, timer_mode, room_id  — same values as detection_mode.json
@@ -76,7 +76,10 @@ $commands = detector_take_commands($roomId);
 
 echo json_encode([
     'success'          => true,
-    'room_id'          => $roomId,
+    // Always the plain room code. main.py writes this into its
+    // local detection_mode.json in remote mode; a camera-2 key there would send
+    // a room-following detector to a room that does not exist.
+    'room_id'          => detector_parse_key($roomId)[0],
     'mode'             => $mode['mode'] ?? 'testing',
     'tracking_mode'    => $mode['tracking_mode'] ?? 'registered',
     'timer_mode'       => $mode['timer_mode'] ?? 'testing_speed',

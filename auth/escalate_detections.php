@@ -12,7 +12,7 @@
  *     control-panel cron, every 5 min, fetching
  *     https://<site>/auth/escalate_detections.php?cron_key=<SPOTIT_CRON_KEY>
  *
- * Both are written up in md_files/DEPLOYMENT_GUIDE.md. Without one of them the
+ * Both are written up in docs/DEPLOYMENT_GUIDE.md. Without one of them the
  * 30-minute and 60-minute escalations below never fire and every detection
  * stays 'pending' forever.
  *
@@ -23,11 +23,6 @@
  *      and updates their status to 'confirmed_missing'.
  *   3. For each escalation: writes a monitoring_log entry AND creates an
  *      in-app notification for all admin + staff users.
- *
- * FIXES:
- *   G3  — ms_detection_stage() previously only calculated stage for display.
- *         This handler actually PERSISTS the status change to the DB.
- *   G11 — This file is the missing cron handler for auto-escalation.
  *
  * MICROSERVICES: Writes to spotit_monitor_db and spotit_auth_db (for notifications).
  * Can also be triggered via HTTP with the internal cron API key for serverless hosts.

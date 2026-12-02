@@ -1,961 +1,287 @@
 <?php
 /**
- * S.P.O.T.-IT — Community Forum Page
- * pages/forum.php
- * Reddit-style: upvote/downvote, nested comments (max depth 5), sort modes.
- * MICROSERVICES: No SQL. Calls auth/forum_*.php handlers via JS.
+ * S.P.O.T.-IT — Social Feed
+ * pages/forum.php   (URL kept from the old "Community Forum")
+ *
+ * Deep link from notifications: forum.php?post=<id> shows that one post with
+ * its comments open. Admin: forum.php?tab=reported.
+ *
+ * No SQL here: services/community/db.php, auth/feed_helpers.php.
  */
 require_once __DIR__ . '/../auth/service_bootstrap.php';
-require_once __DIR__ . '/_guard.php';
+require_once __DIR__ . '/../auth/feed_helpers.php';
+require_once __DIR__ . '/partials/guard.php';
 spotit_require_login();
 
 $active_page = 'forum';
 $user_role   = $_SESSION['user_role'] ?? 'student';
+$isAdmin     = in_array($user_role, ['admin', 'staff'], true);
+$me          = (int)($_SESSION['user_id'] ?? 0);
 $uname       = $_SESSION['user_name'] ?? 'User';
-$is_admin    = $user_role === 'admin';
 
-// View mode: 'list' = post listing, 'post' = single post + comments
-$view    = $_GET['view']    ?? 'list';
-$post_id = (int)($_GET['post'] ?? 0);
+$tab    = ($_GET['tab'] ?? '') === 'reported' && $isAdmin ? 'reported' : 'feed';
+$onePost = (int)($_GET['post'] ?? 0);
 
-// Fetch posts/post
-$dbPosts = [];
-$post = null;
-if ($view === 'list') {
-    $dbPostsStmt = $communityPdo->query("
-        SELECT post_id as id, category, title, author_name as author, author_role as role, created_at, content as excerpt, upvotes, downvotes, comment_count as comments, is_auto_generated as auto, is_locked as locked, detection_id, detection_room, detection_item, detection_snap
-        FROM forum_posts
-        WHERE is_removed = 0
-        ORDER BY created_at DESC
-    ");
-    $dbPosts = $dbPostsStmt->fetchAll();
-} elseif ($post_id) {
-    $postStmt = $communityPdo->prepare("
-        SELECT post_id as id, category, title, author_name as author, author_role as role, created_at, content, upvotes, downvotes, is_auto_generated as auto, is_locked as locked, detection_id, detection_room, detection_item, detection_snap
-        FROM forum_posts
-        WHERE post_id = ? AND is_removed = 0 LIMIT 1
-    ");
-    $postStmt->execute([$post_id]);
-    $post = $postStmt->fetch();
+// Posting rules: shown on the first visit after signing in. The flag lives in the
+// session, so a refresh hides the panel and the next sign-in shows it again.
+$showRules = $tab === 'feed' && !$onePost && empty($_SESSION['sf_rules_seen']);
+if ($showRules) $_SESSION['sf_rules_seen'] = 1;
+
+$posts = []; $singleState = null; $reports = [];
+if ($tab === 'reported') {
+    $reports = cm_open_reports($communityPdo);
+} elseif ($onePost) {
+    $p = cm_feed_post($communityPdo, $onePost, $me);
+    if (!$p) $singleState = 'missing';
+    elseif ($p['is_removed'] || $p['moderation_status'] !== 'approved') $singleState = 'removed';
+    else $posts = [$p];
+} else {
+    $posts = cm_feed_posts($communityPdo, $me, 20);
 }
+$posts         = feed_decorate($posts, $monitorPdo);
+$announcements = $tab === 'feed' && !$onePost ? cm_latest_announcements($communityPdo, 3) : [];
+$reportCount   = $isAdmin ? cm_open_report_count($communityPdo) : 0;
 
-// Live status of every linked detection, the same way auth/get_notifications.php
-// re-derives it: a detection_thread auto-post is written once at ingest and
-// used to read a hardcoded "Detected" forever, even long after staff recovered
-// or dismissed the event — stale and misleading on exactly the threads meant
-// to carry the real outcome.
-$detIds = $post
-    ? array_filter([$post['detection_id'] ?? null])
-    : array_filter(array_column($dbPosts, 'detection_id'));
-$detectionStates = [];
-try {
-    $detectionStates = ms_detection_status_map($monitorPdo, $detIds);
-} catch (Throwable $ignored) { /* monitor DB down: fall back to "Detected" below */ }
+$boot = [
+    'me' => $me, 'name' => $uname, 'admin' => $isAdmin, 'single' => $onePost ?: 0,
+    'posts' => $posts, 'more' => !$onePost && count($posts) === 20,
+];
+$e = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
+$initial = fn(string $n) => mb_strtoupper(mb_substr(trim($n) ?: '?', 0, 1));
 ?>
 <!DOCTYPE html>
 <html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/>
-  <title>Community Forum — S.P.O.T.-IT</title>
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/>
+  <title>Social Feed | S.P.O.T.-IT</title>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Atkinson+Hyperlegible+Next:ital,wght@0,300..800;1,400&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet"/>
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet"/>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.6.0/css/all.min.css"/>
-  <link rel="stylesheet" href="../assets/css/dashboard.css"/>
-  <link rel="stylesheet" href="../assets/css/community.css"/>
-  <link rel="stylesheet" href="../assets/css/skeleton.css"/>
-  <script>(function(){document.documentElement.setAttribute('data-theme',localStorage.getItem('spotit_theme')||'light')})();</script>
+  <link rel="stylesheet" href="<?= spotit_asset('css/dashboard.css') ?>"/>
+  <link rel="stylesheet" href="<?= spotit_asset('css/components/community.css') ?>"/>
+  <link rel="stylesheet" href="<?= spotit_asset('css/pages/social-feed.css') ?>"/>
+  
+  <link rel="icon" href="../assets/images/brand/favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" href="../assets/images/brand/apple-touch-icon.png">
 </head>
-<body data-skeleton="dashboard">
-<script src="../assets/js/skeleton.js"></script>
+<body>
 <div class="app-shell">
-  <?php include '_sidebar.php'; ?>
+  <?php include __DIR__ . '/partials/sidebar.php'; ?>
   <div class="main-content">
-
-    <!-- Topbar -->
     <div class="topbar">
       <button class="tb-btn tb-hamburger" id="hamburgerBtn" onclick="toggleSidebar()"><i class="fa-solid fa-bars"></i></button>
-      <div>
-        <?php if ($view === 'post'): ?>
-        <a href="forum.php" style="font-size:.78rem;color:var(--green-main);text-decoration:none;margin-right:8px;">
-          <i class="fa-solid fa-arrow-left"></i> Back to Forum
-        </a>
-        <span class="topbar-title">Post Thread</span>
-        <?php else: ?>
-        <span class="topbar-title">Community Forum</span>
-        <span class="topbar-sub">— CEAT Lost &amp; Found Discussions</span>
+      <div><span class="topbar-title">Social Feed</span></div>
+      <div class="topbar-right"></div>
+    </div>
+
+    <div class="page-body sf-page">
+      <div class="sf-layout">
+      <main class="sf-main">
+
+        <div class="sf-head">
+          <div>
+            <p>Ask if anyone saw your item, where to claim something, or share what you noticed. Posts appear right away.</p>
+          </div>
+          <?php if ($isAdmin): ?>
+          <div class="seg-tabs sf-tabs" role="tablist">
+            <a class="seg-tab<?= $tab === 'feed' ? ' active' : '' ?>" href="forum.php"><i class="fa-solid fa-newspaper"></i> Feed</a>
+            <a class="seg-tab<?= $tab === 'reported' ? ' active' : '' ?>" href="forum.php?tab=reported"><i class="fa-solid fa-flag"></i> Reported
+              <span class="count<?= $reportCount ? ' is-hot' : '' ?>"><?= $reportCount ?></span></a>
+          </div>
+          <?php endif; ?>
+        </div>
+
+      <?php if ($showRules): ?>
+        <section class="sf-rules" id="sfRules" aria-label="Posting rules">
+          <button type="button" class="sf-rules-x" onclick="document.getElementById('sfRules').remove()" aria-label="Close"><i class="fa-solid fa-xmark"></i></button>
+          <h3>Before you post</h3>
+          <div class="sf-rules-cols">
+            <div>
+              <h4>Posting rules</h4>
+              <ul>
+                <li>Keep it about lost, found and claimed items, and life in the CEAT labs.</li>
+                <li>Be respectful. No insults, harassment or spam.</li>
+                <li>Do not post anyone's ID number, phone number or other personal details.</li>
+                <li>Found something? Post it in <a href="lost-thread.php">Lost &amp; Found</a> with a photo instead, so its owner can claim it.</li>
+              </ul>
+            </div>
+            <div>
+              <h4>How the feed works</h4>
+              <ul>
+                <li>Your post appears at once. Newest posts are on top.</li>
+                <li>Vote posts up or down and reply in the comments. Everything updates by itself.</li>
+                <li>A <b>Lost item</b> post names the last room you left it in, so staff can check that room.</li>
+                <li>Use <b>Report</b> on a post that breaks the rules. Staff review every report.</li>
+              </ul>
+            </div>
+          </div>
+          <p class="sf-rules-foot">Shown once each time you sign in.</p>
+        </section>
+      <?php endif; ?>
+
+      <?php if ($tab === 'reported'): ?>
+        <?php /* ── Admin: reported posts ── */ ?>
+        <p class="sf-note"><i class="fa-solid fa-circle-info"></i> Reported posts stay visible until you act. <b>Take down</b> hides the post and tells its author why; <b>Dismiss</b> keeps it (false report).</p>
+        <?php if (!$reports): ?>
+          <div class="sf-empty"><i class="fa-solid fa-shield-halved"></i><h3>No reported posts</h3><p>When someone reports a post, it shows up here for review.</p></div>
         <?php endif; ?>
-      </div>
-      <div class="topbar-right">
-        <span style="font-family:var(--font-mono);font-size:.7rem;color:var(--text-dim);" id="liveClock"></span>
-        <button class="btn btn-primary btn-sm" onclick="openModal('composePostModal')">
-          <i class="fa-solid fa-pen-to-square"></i> Create Post
-        </button>
-        <button class="tb-btn" onclick="toggleTheme()"><i class="fa-solid fa-circle-half-stroke"></i></button>
-      </div>
-    </div>
-
-    <div class="page-body">
-
-    <?php if ($view === 'list'): ?>
-    <!-- ══════════════════════════════════════════
-         POST LISTING VIEW
-    ══════════════════════════════════════════ -->
-
-      <div class="comm-header">
-        <div class="comm-header-left">
-          <h2><i class="fa-brands fa-reddit" style="color:var(--alert);margin-right:8px;"></i>Community Forum</h2>
-          <p>Student discussions, lost &amp; found reports, detection threads, and questions about CEAT items.</p>
-        </div>
-      </div>
-
-      <!-- Search + sort -->
-      <div class="comm-filter-bar">
-        <div class="comm-search-wrap">
-          <i class="fa-solid fa-magnifying-glass"></i>
-          <input type="text" id="forumSearch" class="comm-search" placeholder="Search posts…" oninput="filterPosts()"/>
-        </div>
-        <select id="forumCategory" class="comm-select" onchange="filterPosts()">
-          <option value="">All Categories</option>
-          <option value="detection_thread">⚠ Detection Threads</option>
-          <option value="lost_and_found">Lost &amp; Found</option>
-          <option value="found_item">Found Items</option>
-          <option value="question">Questions</option>
-          <option value="general">General</option>
-        </select>
-        <div class="sort-tabs" id="sortTabs">
-          <button class="sort-tab active" onclick="setSort('hot',this)"><i class="fa-solid fa-fire"></i> Hot</button>
-          <button class="sort-tab" onclick="setSort('top',this)"><i class="fa-solid fa-trophy"></i> Top</button>
-          <button class="sort-tab" onclick="setSort('new',this)"><i class="fa-solid fa-clock-rotate-left"></i> New</button>
-          <button class="sort-tab" onclick="setSort('unanswered',this)"><i class="fa-solid fa-comment-slash"></i> Unanswered</button>
-        </div>
-      </div>
-
-      <div class="forum-layout">
-
-        <!-- Post feed -->
-        <div id="postFeed">
-
-          <?php
-          $posts = [];
-          foreach ($dbPosts as $dp) {
-              $catLabel = match($dp['category']) {
-                  'lost_and_found'    => 'Lost & Found',
-                  'found_item'        => 'Found Item',
-                  'question'          => 'Question',
-                  'detection_thread'  => 'Detection Thread',
-                  default             => 'General',
-              };
-              
-              $detection = null;
-              if ($dp['detection_id']) {
-                  $liveState = $detectionStates[(int)$dp['detection_id']] ?? null;
-                  $detection = [
-                      'room'   => $dp['detection_room'],
-                      'item'   => $dp['detection_item'],
-                      'time'   => $dp['created_at'],
-                      'status' => $liveState['status_label'] ?? 'Detected',
-                      // A closed event (recovered/dismissed) shown in the same
-                      // alarm-red as an active one reads as still-ongoing.
-                      'status_color' => ($liveState['closed'] ?? false) ? 'var(--ok)' : 'var(--alert)',
-                  ];
-              }
-
-              // Simple time ago calculation
-              $timeAgo = 'Just now';
-              $elapsed = time() - strtotime($dp['created_at']);
-              if ($elapsed >= 86400) {
-                  $days = round($elapsed / 86400);
-                  $timeAgo = $days . ' day' . ($days > 1 ? 's' : '') . ' ago';
-              } elseif ($elapsed >= 3600) {
-                  $hours = round($elapsed / 3600);
-                  $timeAgo = $hours . ' hour' . ($hours > 1 ? 's' : '') . ' ago';
-              } elseif ($elapsed >= 60) {
-                  $minutes = round($elapsed / 60);
-                  $timeAgo = $minutes . ' minute' . ($minutes > 1 ? 's' : '') . ' ago';
-              }
-              
-              // Strip markdown or HTML for excerpt
-              $excerpt = strip_tags($dp['excerpt']);
-              if (strlen($excerpt) > 150) {
-                  $excerpt = substr($excerpt, 0, 150) . '...';
-              }
-              
-              $posts[] = [
-                  'id'        => $dp['id'],
-                  'category'  => $dp['category'],
-                  'cat_label' => $catLabel,
-                  'auto'      => (bool)$dp['auto'],
-                  'locked'    => (bool)$dp['locked'],
-                  'title'     => $dp['title'],
-                  'author'    => $dp['author'],
-                  'role'      => $dp['role'],
-                  'time'      => $timeAgo,
-                  'excerpt'   => $excerpt,
-                  'upvotes'   => (int)$dp['upvotes'],
-                  'downvotes' => (int)$dp['downvotes'],
-                  'comments'  => (int)$dp['comments'],
-                  'detection' => $detection,
-              ];
-          }
-          ?>
-          <?php if (empty($posts)): ?>
-          <div class="comm-empty" id="forumEmpty" style="display:flex;">
-            <i class="fa-solid fa-comments"></i>
-            <h3>No posts found</h3>
-            <p>Be the first to start a discussion or post a report!</p>
-          </div>
-          <?php else: ?>
-          <?php foreach ($posts as $p):
-            $score = $p['upvotes'] - $p['downvotes'];
-            $scoreClass = $score > 0 ? 'positive' : ($score < 0 ? 'negative' : '');
-            $initials = strtoupper(substr($p['author'],0,1));
-            $roleClass = $p['role'] === 'admin' ? 'role-badge-system' : '';
-          ?>
-          <div class="forum-post-card <?= $p['detection'] ? 'detection-post' : '' ?>"
-               data-category="<?= $p['category'] ?>"
-               data-title="<?= strtolower(htmlspecialchars($p['title'])) ?>"
-               data-comments="<?= $p['comments'] ?>">
-
-            <!-- Vote column -->
-            <div class="vote-col">
-              <button class="vote-btn upvote" onclick="castVote('post',<?= $p['id'] ?>,'up',this)" title="Upvote">
-                <i class="fa-solid fa-caret-up"></i>
-              </button>
-              <div class="vote-score <?= $scoreClass ?>"><?= $score ?></div>
-              <button class="vote-btn downvote" onclick="castVote('post',<?= $p['id'] ?>,'down',this)" title="Downvote">
-                <i class="fa-solid fa-caret-down"></i>
-              </button>
+        <?php foreach ($reports as $r): ?>
+        <article class="sf-card sf-report" id="rep-<?= (int)$r['id'] ?>">
+          <header class="sf-card-head">
+            <div class="sf-avatar<?= $r['role'] !== 'student' ? ' is-staff' : '' ?>"><?= $e($initial($r['author'])) ?></div>
+            <div class="sf-who">
+              <strong><?= $e($r['author']) ?></strong>
+              <span><?= $e(date('M j, Y · g:i A', strtotime($r['created_at']))) ?> · ▲ <?= (int)$r['upvotes'] ?> ▼ <?= (int)$r['downvotes'] ?> · <?= (int)$r['comments'] ?> comments</span>
             </div>
+            <span class="sf-flag-count"><i class="fa-solid fa-flag"></i> <?= (int)$r['report_count'] ?> report<?= $r['report_count'] == 1 ? '' : 's' ?></span>
+          </header>
+          <div class="sf-text"><?= nl2br($e($r['content'])) ?></div>
+          <ul class="sf-reasons">
+            <?php foreach ($r['reports'] as $rp): ?>
+            <li><b><?= $e(['spam' => 'Spam', 'harassment' => 'Harassment', 'false_info' => 'False information', 'inappropriate' => 'Inappropriate', 'personal_info' => 'Personal information', 'other' => 'Other'][$rp['reason']] ?? $rp['reason']) ?></b>
+              <?php if ($rp['details']): ?> — “<?= $e($rp['details']) ?>”<?php endif; ?>
+              <span>· <?= $e($rp['reporter_name']) ?>, <?= $e(date('M j, g:i A', strtotime($rp['created_at']))) ?></span></li>
+            <?php endforeach; ?>
+          </ul>
+          <footer class="sf-rep-actions">
+            <a class="sf-btn" href="forum.php?post=<?= (int)$r['id'] ?>"><i class="fa-regular fa-eye"></i> Open post</a>
+            <button class="sf-btn" onclick="SF.dismissReports(<?= (int)$r['id'] ?>)"><i class="fa-solid fa-check"></i> Dismiss reports</button>
+            <button class="sf-btn is-danger" onclick="SF.openTakedown(<?= (int)$r['id'] ?>)"><i class="fa-solid fa-ban"></i> Take down</button>
+          </footer>
+        </article>
+        <?php endforeach; ?>
 
-            <!-- Post body -->
-            <div class="post-body">
-              <div class="post-meta-row">
-                <span class="post-category-tag post-cat-<?= $p['category'] ?>"><?= htmlspecialchars($p['cat_label']) ?></span>
-                <?php if ($p['auto']): ?>
-                <span class="post-category-tag" style="background:rgba(26,106,181,.1);color:var(--info);">
-                  <i class="fa-solid fa-robot"></i> Auto-Generated
-                </span>
-                <?php endif; ?>
-                <div class="post-author-chip">
-                  <div class="post-author-avatar <?= $roleClass ?>"><?= $initials ?></div>
-                  <span style="font-weight:600;color:var(--text-muted);"><?= htmlspecialchars($p['author']) ?></span>
-                </div>
-                <span><?= $p['time'] ?></span>
-              </div>
-
-              <?php if ($p['detection']): ?>
-              <div class="detection-infobox">
-                <i class="fa-solid fa-triangle-exclamation"></i>
-                <div class="detection-infobox-text">
-                  <strong><?= htmlspecialchars($p['detection']['item']) ?></strong> detected in
-                  <strong><?= htmlspecialchars($p['detection']['room']) ?></strong> at
-                  <strong><?= htmlspecialchars($p['detection']['time']) ?></strong> —
-                  Status: <strong style="color:<?= $p['detection']['status_color'] ?>;"><?= htmlspecialchars($p['detection']['status']) ?></strong>
-                </div>
-              </div>
-              <?php endif; ?>
-
-              <div class="post-title" onclick="viewPost(<?= $p['id'] ?>)">
-                <?= htmlspecialchars($p['title']) ?>
-              </div>
-              <div class="post-excerpt"><?= htmlspecialchars($p['excerpt']) ?></div>
-
-              <div class="post-action-row">
-                <button class="post-action-btn" onclick="viewPost(<?= $p['id'] ?>)">
-                  <i class="fa-solid fa-comment"></i> <?= $p['comments'] ?> Comments
-                </button>
-                <button class="post-action-btn" onclick="sharePost(<?= $p['id'] ?>)">
-                  <i class="fa-solid fa-share"></i> Share
-                </button>
-                <button class="post-action-btn" onclick="savePost(<?= $p['id'] ?>)">
-                  <i class="fa-regular fa-bookmark"></i> Save
-                </button>
-                <?php if ($is_admin): ?>
-                <button class="post-action-btn" onclick="removePost(<?= $p['id'] ?>)" style="color:var(--alert);">
-                  <i class="fa-solid fa-trash"></i> Remove
-                </button>
-                <?php endif; ?>
-              </div>
-            </div>
-          </div>
-          <?php endforeach; ?>
-          <div class="comm-empty" id="forumEmpty" style="display:none;">
-            <i class="fa-solid fa-comments"></i>
-            <h3>No posts found</h3>
-            <p>Try a different keyword or category, or be the first to start a discussion!</p>
-          </div>
+      <?php else: ?>
+        <?php if ($onePost): ?>
+          <a class="sf-back" href="forum.php"><i class="fa-solid fa-arrow-left"></i> Back to the feed</a>
+          <?php if ($singleState): ?>
+          <div class="sf-empty"><i class="fa-solid fa-<?= $singleState === 'removed' ? 'ban' : 'circle-question' ?>"></i>
+            <h3><?= $singleState === 'removed' ? 'This post is no longer available' : 'Post not found' ?></h3>
+            <p><?= $singleState === 'removed' ? 'It was deleted by its author or taken down by an admin.' : 'The link may be wrong or the post was deleted.' ?></p></div>
           <?php endif; ?>
-        </div>
-
-        <!-- Sidebar -->
-        <aside class="forum-sidebar">
-          <!-- About -->
-          <div class="comm-sidebar-card">
-            <div class="card-head"><div class="card-title"><i class="fa-solid fa-circle-info"></i> About This Forum</div></div>
-            <div style="padding:14px;font-size:.8rem;color:var(--text-muted);line-height:1.7;font-weight:300;">
-              A community space for DLSU-D CEAT students and staff to discuss lost &amp; found items, share information about detection alerts, and ask questions. Be respectful and helpful.
-            </div>
-          </div>
-
-          <!-- Rules -->
-          <div class="comm-sidebar-card">
-            <div class="card-head"><div class="card-title"><i class="fa-solid fa-gavel"></i> Forum Rules</div></div>
-            <div style="padding:14px;display:flex;flex-direction:column;gap:9px;">
-              <?php foreach([
-                ['1','Be respectful and courteous to all members.'],
-                ['2','Only post genuine lost/found reports — no spam.'],
-                ['3','Include specific details (room, time, description).'],
-                ['4','Do not share personal identifying information.'],
-                ['5','Report suspicious posts to lab staff or admin.'],
-              ] as [$n,$rule]): ?>
-              <div style="display:flex;gap:8px;font-size:.77rem;color:var(--text-muted);">
-                <span style="width:18px;height:18px;border-radius:50%;background:var(--green-main);color:#fff;font-family:var(--font-display);font-weight:800;font-size:.62rem;display:flex;align-items:center;justify-content:center;flex-shrink:0;"><?= $n ?></span>
-                <span><?= $rule ?></span>
-              </div>
-              <?php endforeach; ?>
-            </div>
-          </div>
-
-          <!-- Stats -->
-          <div class="comm-sidebar-card">
-            <div class="card-head"><div class="card-title"><i class="fa-solid fa-chart-bar"></i> Forum Stats</div></div>
-            <div style="padding:14px;display:flex;flex-direction:column;gap:8px;">
-              <?php
-              $totalPosts = (int)$communityPdo->query("SELECT COUNT(*) FROM forum_posts WHERE is_removed = 0")->fetchColumn();
-              $totalComments = (int)$communityPdo->query("SELECT COUNT(*) FROM forum_comments")->fetchColumn();
-              $totalVotes = (int)$communityPdo->query("SELECT IFNULL(SUM(upvotes), 0) FROM forum_posts WHERE is_removed = 0")->fetchColumn();
-              $totalDetectionThreads = (int)$communityPdo->query("SELECT COUNT(*) FROM forum_posts WHERE category = 'detection_thread' AND is_removed = 0")->fetchColumn();
-              
-              foreach([
-                [$totalPosts,'Total Posts','fa-pen-to-square','green'],
-                [$totalComments,'Total Comments','fa-comments','info'],
-                [$totalVotes,'Upvotes Cast','fa-caret-up','alert'],
-                [$totalDetectionThreads,'Detection Threads','fa-triangle-exclamation','warn'],
-              ] as [$n,$l,$ic,$c]): ?>
-              <div style="display:flex;align-items:center;gap:10px;">
-                <i class="fa-solid <?= $ic ?>" style="color:var(--<?= $c ?>);width:14px;text-align:center;"></i>
-                <span style="font-size:.78rem;color:var(--text-muted);flex:1;"><?= htmlspecialchars($l) ?></span>
-                <span style="font-family:var(--font-display);font-weight:800;font-size:.88rem;color:var(--text-primary);"><?= $n ?></span>
-              </div>
-              <?php endforeach; ?>
-            </div>
-          </div>
-
-          <!-- Quick nav to announcements -->
-          <a href="announcements.php" style="text-decoration:none;">
-            <div class="comm-sidebar-card" style="background:var(--green-pale);border-color:rgba(0,86,49,.2);cursor:pointer;transition:var(--transition);">
-              <div style="padding:16px;display:flex;align-items:center;gap:12px;">
-                <i class="fa-solid fa-bullhorn" style="font-size:1.3rem;color:var(--green-main);"></i>
-                <div>
-                  <div style="font-family:var(--font-display);font-size:.84rem;font-weight:700;color:var(--text-primary);">Announcements</div>
-                  <div style="font-size:.74rem;color:var(--text-muted);">Official notices from admin</div>
+        <?php else: ?>
+          <?php /* Composer */ ?>
+          <section class="sf-card sf-compose" aria-label="Write a post">
+            <div class="sf-avatar is-me"><?= $e($initial($uname)) ?></div>
+            <div class="sf-compose-main">
+              <textarea id="sfComposer" rows="2" maxlength="3000"
+                        placeholder="What's on your mind, <?= $e(explode(' ', trim($uname))[0]) ?>? Ask if anyone saw your item, or share something you noticed…"></textarea>
+              <div class="sf-compose-bar">
+                <div class="sf-kind" role="radiogroup" aria-label="Post type">
+                  <label><input type="radio" name="sfKind" value="general" checked><span><i class="fa-regular fa-comment"></i> General</span></label>
+                  <label><input type="radio" name="sfKind" value="question"><span><i class="fa-regular fa-circle-question"></i> Question</span></label>
+                  <label><input type="radio" name="sfKind" value="lost_item"><span><i class="fa-solid fa-magnifying-glass-location"></i> Lost item</span></label>
                 </div>
-                <i class="fa-solid fa-chevron-right" style="margin-left:auto;color:var(--green-main);font-size:.7rem;"></i>
+                <span class="sf-counter" id="sfCounter">0 / 3000</span>
+                <button class="sf-post-btn" id="sfPostBtn" onclick="SF.submitPost()" disabled><i class="fa-solid fa-paper-plane"></i> Post</button>
               </div>
+              <?php /* Lost item: the last room it was left in (MLB / MLH codes), or "I don't remember". */ ?>
+              <div class="sf-lost" id="sfLostRow" hidden>
+                <label for="sfRoom">Last room you left it in</label>
+                <input id="sfRoom" list="sfRoomCodes" maxlength="10" placeholder="e.g. MLB101" autocomplete="off" autocapitalize="characters"/>
+                <datalist id="sfRoomCodes">
+                  <?php foreach (ms_camera_setup_rooms($monitorPdo) as $rm): ?><option value="<?= $e($rm['room_id']) ?>"><?= $e($rm['room_name']) ?></option><?php endforeach; ?>
+                </datalist>
+                <label class="sf-lost-unknown"><input type="checkbox" id="sfRoomUnknown"/><span class="sf-check" aria-hidden="true"><i class="fa-solid fa-check"></i></span> I don't remember</label>
+              </div>
+              <p class="sf-compose-hint"><i class="fa-solid fa-box-open"></i> Found an item? <a href="lost-thread.php?post=1">Post it in Lost &amp; Found</a> with a photo so its owner can claim it.</p>
             </div>
-          </a>
-        </aside>
-      </div>
+          </section>
 
-    <?php else: // Single post view ?>
-    <!-- ══════════════════════════════════════════
-         SINGLE POST + COMMENTS VIEW
-    ══════════════════════════════════════════ -->
-      <?php
-      if (!$post):
-          echo '<div style="margin:40px auto; max-width:600px; padding:2rem; background:var(--card-bg); border-radius:12px; border:1px solid var(--border); text-align:center;">';
-          echo '<i class="fa-solid fa-circle-exclamation" style="font-size:2rem; color:var(--alert); margin-bottom:12px;"></i>';
-          echo '<h3 style="font-family:var(--font-display); font-weight:700;">Post not found</h3>';
-          echo '<p style="font-size:.8rem; color:var(--text-muted); margin-bottom:1rem;">The post you are trying to view does not exist or was deleted.</p>';
-          echo '<a href="forum.php" class="btn btn-primary" style="display:inline-flex; align-items:center; gap:8px;"><i class="fa-solid fa-arrow-left"></i> Return to Forum</a>';
-          echo '</div>';
-      else:
-          $catLabel = match($post['category']) {
-              'lost_and_found'    => 'Lost & Found',
-              'found_item'        => 'Found Item',
-              'question'          => 'Question',
-              'detection_thread'  => 'Detection Thread',
-              default             => 'General',
-          };
-          
-          $detection = null;
-          if ($post['detection_id']) {
-              $liveState = $detectionStates[(int)$post['detection_id']] ?? null;
-              $detection = [
-                  'room'   => $post['detection_room'],
-                  'item'   => $post['detection_item'],
-                  'time'   => date('M j, Y · H:i:s', strtotime($post['created_at'])),
-                  'status' => $liveState['status_label'] ?? 'Detected',
-                  'status_color' => ($liveState['closed'] ?? false) ? 'var(--ok)' : 'var(--alert)',
-              ];
-          }
-          
-          $score = (int)$post['upvotes'] - (int)$post['downvotes'];
-          
-          $timeAgo = 'Just now';
-          $elapsed = time() - strtotime($post['created_at']);
-          if ($elapsed >= 86400) {
-              $days = round($elapsed / 86400);
-              $timeAgo = $days . ' day' . ($days > 1 ? 's' : '') . ' ago';
-          } elseif ($elapsed >= 3600) {
-              $hours = round($elapsed / 3600);
-              $timeAgo = $hours . ' hour' . ($hours > 1 ? 's' : '') . ' ago';
-          } elseif ($elapsed >= 60) {
-              $minutes = round($elapsed / 60);
-              $timeAgo = $minutes . ' minute' . ($minutes > 1 ? 's' : '') . ' ago';
-          }
-      ?>
-
-      <!-- Full post card -->
-      <div class="full-post-card">
-        <div class="full-post-header">
-          <div class="full-vote-col">
-            <button class="vote-btn upvote" onclick="castVote('post',<?= $post['id'] ?>,'up',this)">
-              <i class="fa-solid fa-caret-up"></i>
-            </button>
-            <div class="vote-score <?= $score > 0 ? 'positive' : '' ?>"><?= $score ?></div>
-            <button class="vote-btn downvote" onclick="castVote('post',<?= $post['id'] ?>,'down',this)">
-              <i class="fa-solid fa-caret-down"></i>
-            </button>
-          </div>
-          <div style="flex:1;min-width:0;">
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;font-size:.72rem;color:var(--text-dim);">
-              <span class="post-category-tag post-cat-<?= $post['category'] ?>"><?= htmlspecialchars($catLabel) ?></span>
-              <?php if ($post['auto']): ?>
-              <span class="post-category-tag" style="background:rgba(26,106,181,.1);color:var(--info);">
-                <i class="fa-solid fa-robot"></i> Auto-Generated
-              </span>
-              <?php endif; ?>
-              <span>Posted by <strong style="color:var(--text-muted);"><?= htmlspecialchars($post['author']) ?></strong></span>
-              <span><?= $timeAgo ?></span>
-            </div>
-          </div>
-        </div>
-
-        <div class="full-post-content" style="padding-left:68px;">
-          <div class="full-post-title"><?= htmlspecialchars($post['title']) ?></div>
-
-          <?php if ($detection): ?>
-          <div class="detection-infobox" style="margin-bottom:14px;">
-            <i class="fa-solid fa-triangle-exclamation"></i>
-            <div class="detection-infobox-text">
-              <strong><?= htmlspecialchars($detection['item']) ?></strong> detected in
-              <strong><?= htmlspecialchars($detection['room']) ?></strong> at
-              <strong><?= htmlspecialchars($detection['time']) ?></strong> —
-              Status: <strong style="color:<?= $detection['status_color'] ?>;"><?= htmlspecialchars($detection['status']) ?></strong>
-            </div>
-          </div>
-
-          <!-- Mock CCTV snapshot -->
-          <div class="post-snap-mock">
-            <div style="position:absolute;inset:0;">
-              <svg width="100%" height="100%" viewBox="0 0 640 200" preserveAspectRatio="none">
-                <?php for($r=0;$r<2;$r++): for($c=0;$c<5;$c++): $x=20+$c*120;$y=20+$r*90; ?>
-                <rect x="<?=$x?>" y="<?=$y?>" width="100" height="60" rx="4" fill="rgba(255,255,255,.04)"/>
-                <?php endfor; endfor; ?>
-                <rect x="20" y="20" width="100" height="60" rx="4" fill="rgba(0,200,120,.08)" stroke="#5cffac" stroke-width="1.5"/>
-                <rect x="140" y="20" width="100" height="60" rx="4" fill="rgba(0,200,120,.08)" stroke="#5cffac" stroke-width="1.5"/>
-                <rect x="260" y="20" width="100" height="60" rx="4" fill="rgba(0,200,120,.08)" stroke="#5cffac" stroke-width="1.5"/>
-                <rect x="500" y="20" width="100" height="60" rx="4" fill="rgba(255,77,77,.12)" stroke="#ff4d4d" stroke-width="2" stroke-dasharray="6,3"/>
-                <text x="504" y="14" font-family="monospace" font-size="9" fill="#ff4d4d">WS-07 ✗ MISSING</text>
-              </svg>
-            </div>
-            <div style="position:absolute;top:8px;left:10px;font-size:.58rem;color:rgba(100,255,160,.7);">CAM-01 · <?= htmlspecialchars($detection['room']) ?> · <?= htmlspecialchars($detection['time']) ?></div>
-          </div>
+          <?php if ($announcements): ?>
+          <section class="sf-ann" aria-label="Latest announcements">
+            <div class="sf-ann-head"><span><i class="fa-solid fa-bullhorn"></i> Announcements</span><a href="announcements.php">See all</a></div>
+            <?php foreach ($announcements as $an): ?>
+              <a class="sf-ann-row" href="announcements.php#ann-<?= (int)$an['id'] ?>">
+                <?php if ($an['pinned']): ?><i class="fa-solid fa-thumbtack" title="Pinned"></i><?php endif; ?>
+                <span><?= $e($an['title']) ?></span><time><?= $e(date('M j', strtotime($an['created_at']))) ?></time></a>
+            <?php endforeach; ?>
+          </section>
           <?php endif; ?>
 
-          <div class="full-post-body">
-            <?php foreach(explode("\n\n",$post['content']) as $para):
-              echo '<p>'.nl2br(htmlspecialchars(trim($para))).'</p>';
-            endforeach; ?>
-          </div>
-
-          <div class="post-action-row" style="margin-top:12px;">
-            <button class="post-action-btn" onclick="focusCommentBox()">
-              <i class="fa-solid fa-comment"></i> Reply
-            </button>
-            <button class="post-action-btn" onclick="sharePost(<?= $post['id'] ?>)">
-              <i class="fa-solid fa-share"></i> Share
-            </button>
-            <button class="post-action-btn" onclick="savePost(<?= $post['id'] ?>)">
-              <i class="fa-regular fa-bookmark"></i> Save
-            </button>
-            <?php if ($is_admin): ?>
-            <button class="post-action-btn" onclick="removePost(<?= $post['id'] ?>)" style="color:var(--alert);">
-              <i class="fa-solid fa-lock"></i> Lock Thread
-            </button>
-            <?php endif; ?>
-          </div>
-        </div>
-
-        <!-- Comment compose -->
-        <div class="comment-compose" style="padding-left:68px;">
-          <div class="compose-wrap" id="mainCompose">
-            <textarea class="compose-textarea" id="mainCommentBox"
-                      placeholder="Share what you know — has this item been returned or claimed? 👆"></textarea>
-            <div class="compose-footer">
-              <span style="font-size:.72rem;color:var(--text-dim);">Commenting as <strong><?= htmlspecialchars($uname) ?></strong></span>
-              <button class="btn btn-sm" onclick="document.getElementById('mainCommentBox').value=''">Cancel</button>
-              <button class="btn btn-primary btn-sm" onclick="submitComment(null)">
-                <i class="fa-solid fa-paper-plane"></i> Comment
-              </button>
+          <div class="sf-toolbar">
+            <div class="seg-tabs sf-scope" role="tablist" aria-label="Show">
+              <button type="button" class="seg-tab active" data-scope="all">All posts</button>
+              <button type="button" class="seg-tab" data-scope="mine">My posts</button>
             </div>
+            <span class="sf-live" title="Votes and comments update by themselves"><span class="dot"></span> Live</span>
           </div>
-        </div>
+          <button class="sf-newer" id="sfNewer" hidden onclick="SF.showNewer()"><i class="fa-solid fa-arrow-up"></i> <span></span></button>
+        <?php endif; ?>
 
-        <!-- Comments section -->
-        <div class="comments-section">
-          <?php
-          // Fetch comments for post
-          $commentsStmt = $communityPdo->prepare("
-              SELECT comment_id as id, parent_comment_id as parent_id, depth, author_name as author, author_role as role, created_at, content as text, upvotes, downvotes
-              FROM forum_comments
-              WHERE post_id = ?
-              ORDER BY created_at ASC
-          ");
-          $commentsStmt->execute([$post_id]);
-          $rawComments = $commentsStmt->fetchAll();
+        <div id="sfFeed" class="sf-feed" aria-live="polite"></div>
+        <div class="sf-empty" id="sfEmpty" hidden><i class="fa-regular fa-comments"></i><h3>Nothing here yet</h3><p>Be the first to post something.</p></div>
+        <button class="sf-more" id="sfMore" hidden onclick="SF.loadMore()">Load more posts</button>
+      <?php endif; ?>
+      </main>
 
-          $commentMap = [];
-          $rootComments = [];
-          foreach ($rawComments as $rc) {
-              $rcId = (int)$rc['id'];
-              $rc['replies'] = [];
-              
-              $timeAgo = 'Just now';
-              $elapsed = time() - strtotime($rc['created_at']);
-              if ($elapsed >= 86400) {
-                  $days = round($elapsed / 86400);
-                  $timeAgo = $days . ' day' . ($days > 1 ? 's' : '') . ' ago';
-              } elseif ($elapsed >= 3600) {
-                  $hours = round($elapsed / 3600);
-                  $timeAgo = $hours . ' hour' . ($hours > 1 ? 's' : '') . ' ago';
-              } elseif ($elapsed >= 60) {
-                  $minutes = round($elapsed / 60);
-                  $timeAgo = $minutes . ' minute' . ($minutes > 1 ? 's' : '') . ' ago';
-              }
-              $rc['time'] = $timeAgo;
-              $commentMap[$rcId] = $rc;
-          }
-
-          foreach ($commentMap as $rcId => &$comment) {
-              $pId = $comment['parent_id'] ? (int)$comment['parent_id'] : null;
-              if ($pId === null) {
-                  $rootComments[] = &$comment;
-              } else {
-                  if (isset($commentMap[$pId])) {
-                      $commentMap[$pId]['replies'][] = &$comment;
-                  } else {
-                      $rootComments[] = &$comment;
-                  }
-              }
-          }
-          unset($comment);
-          $comments = $rootComments;
-          ?>
-          <div class="comments-header">
-            <span><i class="fa-solid fa-comments" style="color:var(--green-main);margin-right:6px;"></i> <?= count($rawComments) ?> Comments</span>
-            <div class="sort-tabs" style="transform:scale(.85);transform-origin:right;">
-              <button class="sort-tab active" onclick="setSort('hot',this)"><i class="fa-solid fa-fire"></i> Hot</button>
-              <button class="sort-tab" onclick="setSort('top',this)"><i class="fa-solid fa-trophy"></i> Top</button>
-              <button class="sort-tab" onclick="setSort('new',this)"><i class="fa-solid fa-clock-rotate-left"></i> New</button>
-            </div>
-          </div>
-
-          <div class="comment-thread" id="commentThread">
-            <?php
-            function renderComment(array $c, $maxDepth = 5): void {
-              $sc = $c['upvotes'] - $c['downvotes'];
-              $scClass = $sc > 0 ? 'positive' : ($sc < 0 ? 'negative' : '');
-              $roleLabel = ['admin'=>'Admin','staff'=>'Staff'][$c['role']] ?? null;
-              $roleCls   = ['admin'=>'crb-admin','staff'=>'crb-staff','student'=>'crb-student'][$c['role']] ?? 'crb-student';
-              $initials  = strtoupper(substr($c['author'],0,1));
-              $indent    = $c['depth'] * 20;
-              ?>
-              <div class="comment-item" id="comment-<?= $c['id'] ?>" style="margin-left:<?= $indent ?>px;">
-                <div class="comment-vote-col">
-                  <button class="comment-vote-btn upvote" onclick="castVote('comment',<?= $c['id'] ?>,'up',this)" title="Upvote">
-                    <i class="fa-solid fa-caret-up"></i>
-                  </button>
-                  <div class="comment-score <?= $scClass ?>"><?= $sc ?></div>
-                  <button class="comment-vote-btn downvote" onclick="castVote('comment',<?= $c['id'] ?>,'down',this)" title="Downvote">
-                    <i class="fa-solid fa-caret-down"></i>
-                  </button>
-                </div>
-                <div style="width:1px;background:var(--border);margin:12px 6px 0;align-self:stretch;cursor:pointer;" onclick="collapseThread(<?= $c['id'] ?>)" title="Collapse thread"></div>
-                <div class="comment-body">
-                  <div class="comment-author-row">
-                    <div class="post-author-avatar" style="<?= $c['role']==='admin'?'background:var(--alert);':($c['role']==='staff'?'background:var(--warn);':'') ?>"><?= $initials ?></div>
-                    <span class="comment-author"><?= htmlspecialchars($c['author']) ?></span>
-                    <?php if ($roleLabel): ?>
-                    <span class="comment-role-badge <?= $roleCls ?>"><?= $roleLabel ?></span>
-                    <?php endif; ?>
-                    <span class="comment-ts"><?= $c['time'] ?></span>
-                  </div>
-                  <div class="comment-text"><?= htmlspecialchars($c['text']) ?></div>
-                  <div class="comment-actions">
-                    <button class="comment-action-btn" onclick="toggleReplyBox(<?= $c['id'] ?>)">
-                      <i class="fa-solid fa-reply"></i> Reply
-                    </button>
-                    <button class="comment-action-btn" onclick="sharePost(<?= $c['id'] ?>)">
-                      <i class="fa-solid fa-share"></i> Share
-                    </button>
-                    <?php if ($is_admin): ?>
-                    <button class="comment-action-btn" onclick="removeComment(<?= $c['id'] ?>)" style="color:var(--alert);">
-                      <i class="fa-solid fa-trash"></i> Remove
-                    </button>
-                    <?php endif; ?>
-                  </div>
-                  <!-- Inline reply box -->
-                  <div class="reply-compose-box" id="reply-box-<?= $c['id'] ?>">
-                    <textarea placeholder="Reply to <?= htmlspecialchars($c['author']) ?>…"></textarea>
-                    <div class="reply-compose-footer">
-                      <button class="btn btn-sm" onclick="toggleReplyBox(<?= $c['id'] ?>)">Cancel</button>
-                      <button class="btn btn-primary btn-sm" onclick="submitComment(<?= $c['id'] ?>)">
-                        <i class="fa-solid fa-paper-plane"></i> Reply
-                      </button>
-                    </div>
-                  </div>
-                  <?php if (!empty($c['replies'])): ?>
-                  <div class="comment-replies" id="replies-<?= $c['id'] ?>">
-                    <?php if ($c['depth'] >= $maxDepth - 1): ?>
-                    <div class="continue-thread-btn" onclick="showToast('info','Deeper thread navigation will be available in the full implementation.')">
-                      <i class="fa-solid fa-arrow-right"></i> Continue Thread
-                    </div>
-                    <?php else: ?>
-                    <?php foreach($c['replies'] as $reply): renderComment($reply, $maxDepth); endforeach; ?>
-                    <?php endif; ?>
-                  </div>
-                  <?php endif; ?>
-                </div>
-              </div>
-            <?php
-            }
-            foreach ($comments as $comment) renderComment($comment);
-            endif;
-            ?>
-          </div>
-        </div>
+      <aside class="sf-side">
+        <?php /* Who has S.P.O.T.-IT open right now; updates by itself (auth/presence.php). */ ?>
+        <section class="sf-online" aria-label="Online now">
+          <h4><span class="sf-online-dot" aria-hidden="true"></span> Online now <span class="sf-online-n" id="sfOnlineN"></span></h4>
+          <ul class="sf-online-list" id="sfOnline"><li class="sf-online-empty">Loading…</li></ul>
+          <p class="sf-online-note" id="sfOnlineNote">Hide yourself in <a href="settings.php#privacy">Settings &rsaquo; Privacy</a>.</p>
+        </section>
+        <a class="sf-side-link" href="lost-thread.php"><i class="fa-solid fa-box-open"></i><div><strong>Lost &amp; Found</strong><span>Items at the Dispensing Room and found-item posts</span></div><i class="fa-solid fa-chevron-right"></i></a>
+        <a class="sf-side-link" href="my-posts.php"><i class="fa-solid fa-pen-to-square"></i><div><strong>My Posts</strong><span>Your posts and their status</span></div><i class="fa-solid fa-chevron-right"></i></a>
+      </aside>
       </div>
-    <?php endif; ?>
-
     </div>
   </div>
 </div>
 
-<!-- ══════════ COMPOSE POST MODAL ══════════ -->
-<div class="modal-overlay" id="composePostModal" onclick="if(event.target===this)closeModal('composePostModal')">
-  <div class="modal-box" style="max-width:580px;">
-    <div class="modal-head">
-      <div class="modal-title">Create Community Post</div>
-      <div class="modal-close" onclick="closeModal('composePostModal')"><i class="fa-solid fa-xmark"></i></div>
-    </div>
+<?php /* Report a post */ ?>
+<div class="modal-overlay" id="sfReportModal" onclick="if(event.target===this)closeModal('sfReportModal')">
+  <div class="modal-box sf-modal">
+    <div class="modal-head"><div class="modal-title"><i class="fa-regular fa-flag"></i> Report post</div><div class="modal-close" onclick="closeModal('sfReportModal')"><i class="fa-solid fa-xmark"></i></div></div>
     <div class="modal-body">
-      <!-- Category picker -->
-      <div class="form-group">
-        <label class="form-label">Post Type *</label>
-        <div class="compose-category-grid">
-          <?php foreach([
-            ['lost_and_found','fa-circle-question','Lost Item'],
-            ['found_item','fa-circle-check','Found Item'],
-            ['question','fa-circle-info','Question'],
-            ['general','fa-comments','General'],
-          ] as [$cat,$ic,$lb]): ?>
-          <div class="compose-cat-btn <?= $cat==='general'?'active':'' ?>"
-               data-cat="<?= $cat ?>" onclick="selectPostCategory('<?= $cat ?>',this)">
-            <i class="fa-solid <?= $ic ?>"></i>
-            <div class="cat-label"><?= $lb ?></div>
-          </div>
-          <?php endforeach; ?>
-        </div>
-        <input type="hidden" id="postCategory" value="general"/>
+      <p class="sf-modal-lead">Why are you reporting this post? Only the admins see your report.</p>
+      <div class="sf-reason-list">
+        <?php foreach (['spam' => ['fa-bullhorn', 'Spam or advertising'], 'harassment' => ['fa-user-slash', 'Harassment or bullying'],
+                        'false_info' => ['fa-circle-exclamation', 'False or misleading information'], 'inappropriate' => ['fa-eye-slash', 'Inappropriate content'],
+                        'personal_info' => ['fa-id-card', "Shares someone's personal information"], 'other' => ['fa-ellipsis', 'Something else']] as $k => [$ic, $lbl]): ?>
+        <label class="sf-reason"><input type="radio" name="sfReason" value="<?= $k ?>"><span><i class="fa-solid <?= $ic ?>"></i> <?= $e($lbl) ?></span></label>
+        <?php endforeach; ?>
       </div>
-
-      <!-- Detection link (auto-fill from dashboard) -->
-      <div class="detection-link-banner" id="detectionLinkBanner" style="display:none;">
-        <i class="fa-solid fa-triangle-exclamation"></i>
-        <div class="text">
-          <strong>Linked to Detection Event:</strong> <span id="detectionLinkText">—</span><br/>
-          This post will be linked to the CCTV detection record and marked as an auto-generated discussion thread.
-        </div>
-      </div>
-
-      <div class="form-group">
-        <label class="form-label">Title *</label>
-        <input type="text" class="form-control" id="postTitle" placeholder="e.g. Lost: Black umbrella near MLH 306"/>
-      </div>
-      <div class="form-group">
-        <label class="form-label">Content *</label>
-        <textarea class="form-control" id="postContent" rows="4" placeholder="Describe your item, where you lost it, when, and any identifying details…"></textarea>
-      </div>
-      <div class="form-group">
-        <label class="form-label">Optional Flair / Tag</label>
-        <input type="text" class="form-control" id="postFlair" placeholder="e.g. MLH 306, Electronics, Urgent" maxlength="50"/>
-      </div>
-
-      <div style="padding:11px 13px;background:var(--warn-bg);border:1px solid var(--warn-border);border-radius:9px;font-size:.76rem;color:var(--text-primary);margin-bottom:1rem;">
-        <i class="fa-solid fa-triangle-exclamation" style="color:var(--warn);margin-right:5px;"></i>
-        Do not share personal contact details publicly. Use the S.P.O.T.-IT claim system for official item recovery.
-      </div>
-
+      <textarea id="sfReportDetails" class="form-control" rows="2" maxlength="500" placeholder="Add details (needed for “Something else”)"></textarea>
       <div class="modal-actions">
-        <button class="modal-btn dismiss" onclick="closeModal('composePostModal')"><i class="fa-solid fa-xmark"></i> Cancel</button>
-        <button class="modal-btn recover" onclick="submitPost()">
-          <i class="fa-solid fa-paper-plane"></i> Publish Post
-        </button>
+        <button class="modal-btn dismiss" onclick="closeModal('sfReportModal')">Cancel</button>
+        <button class="modal-btn recover" onclick="SF.submitReport()"><i class="fa-regular fa-flag"></i> Send report</button>
       </div>
     </div>
   </div>
 </div>
+
+<?php if ($isAdmin): ?>
+<?php /* Admin: take a post down */ ?>
+<div class="modal-overlay" id="sfTakedownModal" onclick="if(event.target===this)closeModal('sfTakedownModal')">
+  <div class="modal-box sf-modal">
+    <div class="modal-head"><div class="modal-title"><i class="fa-solid fa-ban"></i> Take down post</div><div class="modal-close" onclick="closeModal('sfTakedownModal')"><i class="fa-solid fa-xmark"></i></div></div>
+    <div class="modal-body">
+      <p class="sf-modal-lead">The post is hidden from everyone. Its author is notified: “Your post has been deleted due to: <i>reason</i>”.</p>
+      <label class="form-label" for="sfTdReason">Reason</label>
+      <select id="sfTdReason" class="form-control">
+        <option>Spam or advertising</option>
+        <option>Harassment or bullying</option>
+        <option>False or misleading information</option>
+        <option>Inappropriate content</option>
+        <option>Shares personal information</option>
+        <option>Found item posted in the feed — use Lost &amp; Found</option>
+        <option value="">Other (write below)</option>
+      </select>
+      <textarea id="sfTdNote" class="form-control mt-2" rows="2" maxlength="250" placeholder="Optional details added to the reason"></textarea>
+      <div class="modal-actions">
+        <button class="modal-btn dismiss" onclick="closeModal('sfTakedownModal')">Cancel</button>
+        <button class="modal-btn sf-danger-btn" onclick="SF.submitTakedown()"><i class="fa-solid fa-ban"></i> Take down</button>
+      </div>
+    </div>
+  </div>
+</div>
+<?php endif; ?>
 
 <div class="toast-stack" id="toastStack"></div>
-<script src="../assets/js/spotit.js"></script>
-<script>
-startLiveClock('liveClock');
-
-let currentSort = 'hot';
-
-/* ── Sort ── */
-function setSort(mode, btn) {
-  currentSort = mode;
-  document.querySelectorAll('.sort-tab').forEach(t => t.classList.remove('active'));
-  btn.classList.add('active');
-  sortPosts(mode);
-}
-
-function sortPosts(mode) {
-  const feed = document.getElementById('postFeed');
-  if (!feed) return;
-  const cards = Array.from(feed.querySelectorAll('.forum-post-card'));
-  cards.sort((a, b) => {
-    if (mode === 'hot' || mode === 'top') {
-      const sa = parseInt(a.querySelector('.vote-score')?.textContent) || 0;
-      const sb = parseInt(b.querySelector('.vote-score')?.textContent) || 0;
-      return sb - sa;
-    }
-    if (mode === 'unanswered') {
-      const ca = parseInt(a.dataset.comments) || 0;
-      const cb = parseInt(b.dataset.comments) || 0;
-      return ca - cb;
-    }
-    // newest — reverse current order (DOM already newest-first from PHP)
-    return 0;
-  });
-  const empty = document.getElementById('forumEmpty');
-  cards.forEach(c => feed.insertBefore(c, empty));
-}
-
-/* ── Filter ── */
-function filterPosts() {
-  const q   = (document.getElementById('forumSearch')?.value || '').toLowerCase();
-  const cat = document.getElementById('forumCategory')?.value || '';
-  const cards = document.querySelectorAll('.forum-post-card');
-  let visible = 0;
-  cards.forEach(card => {
-    const matchQ   = !q   || card.dataset.title?.includes(q);
-    const matchCat = !cat || card.dataset.category === cat;
-    card.style.display = (matchQ && matchCat) ? '' : 'none';
-    if (matchQ && matchCat) visible++;
-  });
-  const empty = document.getElementById('forumEmpty');
-  if (empty) empty.style.display = visible === 0 ? '' : 'none';
-}
-
-/* ── Voting ── */
-async function castVote(type, id, dir, btn) {
-  const container = btn.closest(
-    type === 'post' ? '.vote-col, .full-vote-col' : '.comment-vote-col'
-  ) || btn.parentElement;
-  const upBtn   = container.querySelector('.upvote');
-  const downBtn = container.querySelector('.downvote');
-  const scoreEl = container.querySelector('.vote-score, .comment-score');
-  if (!scoreEl) return;
-
-  // Optimistic UI update
-  const wasActive  = btn.classList.contains('active');
-  const voteType   = dir === 'up' ? 1 : -1;
-  let score = parseInt(scoreEl.textContent) || 0;
-
-  upBtn?.classList.remove('active');
-  downBtn?.classList.remove('active');
-
-  if (!wasActive) {
-    btn.classList.add('active');
-    score += voteType;
-  } else {
-    score -= voteType; // undo
-  }
-  scoreEl.textContent = score;
-  scoreEl.className = scoreEl.className.replace(/positive|negative/g, '').trim();
-  if (score > 0) scoreEl.classList.add('positive');
-  else if (score < 0) scoreEl.classList.add('negative');
-
-  // Backend call
-  const fd = new FormData();
-  fd.append('target_type', type);
-  fd.append('target_id',   id);
-  fd.append('vote_type',   voteType);
-
-  const data = await spotitFetch('../auth/forum_vote.php', { method:'POST', body: fd });
-  if (data && data.success) {
-    // Sync with server's confirmed counts
-    scoreEl.textContent = data.score;
-    scoreEl.className   = scoreEl.className.replace(/positive|negative/g, '').trim();
-    if (data.score > 0) scoreEl.classList.add('positive');
-    else if (data.score < 0) scoreEl.classList.add('negative');
-    if (data.my_vote === 1)  upBtn?.classList.add('active');
-    if (data.my_vote === -1) downBtn?.classList.add('active');
-    if (data.my_vote === 0)  { upBtn?.classList.remove('active'); downBtn?.classList.remove('active'); }
-  }
-}
-
-/* ── Comments ── */
-function toggleReplyBox(commentId) {
-  const box = document.getElementById('reply-box-' + commentId);
-  if (!box) return;
-  box.classList.toggle('open');
-  if (box.classList.contains('open')) box.querySelector('textarea').focus();
-}
-
-function collapseThread(commentId) {
-  const replies = document.getElementById('replies-' + commentId);
-  if (replies) { replies.style.display = replies.style.display === 'none' ? '' : 'none'; }
-}
-
-function focusCommentBox() {
-  const box = document.getElementById('mainCommentBox');
-  if (box) { box.scrollIntoView({behavior:'smooth',block:'center'}); box.focus(); }
-}
-
-async function submitComment(parentId) {
-  const box = parentId
-    ? document.getElementById('reply-box-' + parentId)?.querySelector('textarea')
-    : document.getElementById('mainCommentBox');
-  const text = box?.value.trim();
-  if (!text) { showToast('error','Please write something before submitting.'); return; }
-
-  // Determine post_id from URL
-  const urlParams = new URLSearchParams(window.location.search);
-  const postId    = parseInt(urlParams.get('post')) || 0;
-
-  const fd = new FormData();
-  fd.append('post_id',  postId);
-  fd.append('content',  text);
-  if (parentId) fd.append('parent_comment_id', parentId);
-
-  const data = await spotitFetch('../auth/forum_submit_comment.php', { method:'POST', body: fd });
-
-  if (data && data.success) {
-    box.value = '';
-    if (parentId) {
-      const rb = document.getElementById('reply-box-' + parentId);
-      if (rb) rb.classList.remove('open');
-    }
-    showToast('success', 'Comment posted!');
-    // Reload page to show new comment in thread
-    setTimeout(() => location.reload(), 600);
-  } else {
-    showToast('error', data?.message || 'Failed to post comment.');
-  }
-}
-
-function removeComment(id) {
-  if (confirm('Remove this comment?')) {
-    const el = document.getElementById('comment-' + id);
-    if (el) el.querySelector('.comment-text').textContent = '[Removed by administrator]';
-    showToast('warn','Comment removed.');
-  }
-}
-
-/* ── Post compose ── */
-function selectPostCategory(cat, el) {
-  document.querySelectorAll('.compose-cat-btn').forEach(b => b.classList.remove('active'));
-  el.classList.add('active');
-  document.getElementById('postCategory').value = cat;
-}
-
-async function submitPost() {
-  const title    = document.getElementById('postTitle').value.trim();
-  const content  = document.getElementById('postContent').value.trim();
-  const category = document.getElementById('postCategory').value;
-  const flair    = document.getElementById('postFlair').value.trim();
-  if (!title || !content) { showToast('error','Please fill in the title and content.'); return; }
-
-  const btn = document.querySelector('#composePostModal .modal-btn.recover');
-  if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Posting…'; }
-
-  const fd = new FormData();
-  fd.append('title',    title);
-  fd.append('content',  content);
-  fd.append('category', category);
-  if (flair) fd.append('flair', flair);
-
-  // Detection link if pre-filled
-  const detText = document.getElementById('detectionLinkText')?.textContent;
-  if (detText && detText !== '—') {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('room'))  fd.append('detection_room', params.get('room'));
-    if (params.get('item'))  fd.append('detection_item', params.get('item'));
-    if (category === 'detection_thread') fd.append('is_auto_generated', '1');
-  }
-
-  const data = await spotitFetch('../auth/forum_submit_post.php', { method:'POST', body: fd });
-  if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fa-solid fa-paper-plane"></i> Publish Post'; }
-
-  if (data && data.success) {
-    closeModal('composePostModal');
-    showToast('success', 'Post published! Redirecting…');
-    ['postTitle','postContent','postFlair'].forEach(id => { const el=document.getElementById(id); if(el) el.value=''; });
-    setTimeout(() => { window.location.href = data.redirect; }, 800);
-  } else {
-    showToast('error', data?.message || 'Failed to publish post. Please try again.');
-  }
-}
-
-function sharePost(id) {
-  const url = window.location.origin + window.location.pathname.replace(/\/[^/]*$/, '/forum.php') + '?view=post&post=' + id;
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(url).then(
-      () => showToast('info', 'Link copied to clipboard.'),
-      () => showToast('error', 'Could not copy the link. Your browser may have blocked clipboard access.')
-    );
-  } else {
-    showToast('error', 'Clipboard access is not available in this browser.');
-  }
-}
-// No bookmarking feature exists anywhere in this app (no table, no endpoint) —
-// this used to claim success and silently do nothing instead.
-function savePost(id)  { showToast('info','Bookmarks aren\'t available yet.'); }
-function removePost(id){ if(confirm('Remove this post?')) showToast('warn','Post removed.'); }
-function viewPost(id)  { window.location.href = 'forum.php?view=post&post=' + id; }
-
-/* ── Create post from detection event (called from dashboard) ── */
-window.SpotitForum = {
-  createFromDetection(detectionId, room, item, timestamp) {
-    document.getElementById('postCategory').value = 'detection_thread';
-    document.getElementById('postTitle').value = `⚠️ Detection Alert — ${item} possibly missing in ${room}`;
-    document.getElementById('postContent').value =
-      `The S.P.O.T.-IT system has detected a possible item deviation in **${room}**.\n\n` +
-      `**Detected:** ${item}\n**Room:** ${room}\n**Time:** ${timestamp}\n\n` +
-      `Has this item been claimed or returned? Lab staff have been notified.`;
-    const banner = document.getElementById('detectionLinkBanner');
-    document.getElementById('detectionLinkText').textContent = `${item} in ${room} at ${timestamp}`;
-    if (banner) banner.style.display = 'flex';
-    selectPostCategory('detection_thread', document.querySelector('[data-cat="detection_thread"]') || document.querySelector('.compose-cat-btn'));
-    openModal('composePostModal');
-  }
-};
-
-// Auto-open compose modal if redirected from dashboard with prefill params
-document.addEventListener('DOMContentLoaded', function () {
-  const params = new URLSearchParams(window.location.search);
-  if (params.get('prefill') === '1') {
-    const room = params.get('room') || '';
-    const item = params.get('item') || '';
-    const time = params.get('time') || new Date().toLocaleString('en-PH');
-    setTimeout(() => window.SpotitForum.createFromDetection(null, room, item, time), 600);
-  }
-});
-</script>
+<script>window.SF_BOOT = <?= json_encode($boot, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;</script>
+<script src="<?= spotit_asset('js/spotit.js') ?>"></script>
+<script src="<?= spotit_asset('js/pages/social-feed.js') ?>"></script>
 </body>
 </html>

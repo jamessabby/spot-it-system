@@ -8,7 +8,7 @@
  * MICROSERVICES: No SQL. All data from auth/get_notifications.php via JS.
  */
 require_once __DIR__ . '/../config/env.php';
-require_once __DIR__ . '/_guard.php';
+require_once __DIR__ . '/partials/guard.php';
 spotit_require_login();
 
 $active_page = 'notifications';
@@ -19,40 +19,40 @@ $user_name   = $_SESSION['user_name'] ?? 'User';
 <html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/>
-  <title>Notifications — S.P.O.T.-IT</title>
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800;900&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/>
+  <title>Notifications | S.P.O.T.-IT</title>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Atkinson+Hyperlegible+Next:ital,wght@0,300..800;1,400&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet"/>
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet"/>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.6.0/css/all.min.css"/>
-  <link rel="stylesheet" href="../assets/css/dashboard.css"/>
-  <link rel="stylesheet" href="../assets/css/notifications.css"/>
-  <link rel="stylesheet" href="../assets/css/skeleton.css"/>
-  <script>(function(){document.documentElement.setAttribute('data-theme',localStorage.getItem('spotit_theme')||'light')})();</script>
+  <link rel="stylesheet" href="<?= spotit_asset('css/dashboard.css') ?>"/>
+  <link rel="stylesheet" href="<?= spotit_asset('css/components/notifications.css') ?>"/>
+  <link rel="stylesheet" href="<?= spotit_asset('css/components/skeleton.css') ?>"/>
+  
+<link rel="icon" href="../assets/images/brand/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="../assets/images/brand/apple-touch-icon.png">
 </head>
 <body data-skeleton="dashboard">
-<script src="../assets/js/skeleton.js"></script>
+<script src="<?= spotit_asset('js/skeleton.js') ?>"></script>
 
 <div class="app-shell">
-  <?php include '_sidebar.php'; ?>
+  <?php include __DIR__ . '/partials/sidebar.php'; ?>
   <div class="main-content">
 
-    <!-- Topbar -->
+    <?php /* Topbar */ ?>
     <div class="topbar">
       <button class="tb-btn tb-hamburger" id="hamburgerBtn" onclick="toggleSidebar()">
         <i class="fa-solid fa-bars"></i>
       </button>
       <div>
         <span class="topbar-title">Notifications</span>
-        <span class="topbar-sub"> — Your activity feed</span>
+        <span class="topbar-sub">Your activity feed</span>
       </div>
       <div class="topbar-right">
-        <span style="font-family:var(--font-mono);font-size:.7rem;color:var(--text-dim);" id="liveClock"></span>
-        <button class="tb-btn" onclick="toggleTheme()"><i class="fa-solid fa-circle-half-stroke"></i></button>
       </div>
     </div>
 
     <div class="page-body">
 
-      <!-- Page header -->
+      <?php /* Page header */ ?>
       <div class="notif-page-header">
         <div>
           <h2><i class="fa-solid fa-bell" style="color:var(--green-main);margin-right:8px;"></i>Notifications</h2>
@@ -70,7 +70,7 @@ $user_name   = $_SESSION['user_name'] ?? 'User';
         </div>
       </div>
 
-      <!-- Summary stat cards -->
+      <?php /* Summary stat cards */ ?>
       <div class="stat-grid" style="grid-template-columns:repeat(4,1fr);margin-bottom:20px;">
         <div class="stat-card">
           <div class="stat-icon alert"><i class="fa-solid fa-circle-exclamation"></i></div>
@@ -90,7 +90,7 @@ $user_name   = $_SESSION['user_name'] ?? 'User';
         </div>
       </div>
 
-      <!-- Category filter pills -->
+      <?php /* Category filter pills */ ?>
       <div class="notif-cat-pills" id="catPills">
         <button class="notif-cat-pill active" data-type="" onclick="setTypeFilter('',this)">
           <i class="fa-solid fa-bell"></i> All
@@ -108,15 +108,19 @@ $user_name   = $_SESSION['user_name'] ?? 'User';
           <i class="fa-solid fa-bullhorn" style="color:var(--green-main);"></i> Announcements
           <span class="pill-n" id="cn-announcement">—</span>
         </button>
+        <button class="notif-cat-pill" data-type="posts" onclick="setTypeFilter('posts',this)">
+          <i class="fa-solid fa-comments" style="color:var(--info);"></i> Posts
+          <span class="pill-n" id="cn-posts">—</span>
+        </button>
         <button class="notif-cat-pill" data-type="item_recovered" onclick="setTypeFilter('item_recovered',this)">
           <i class="fa-solid fa-box-open" style="color:var(--ok);"></i> Recoveries
           <span class="pill-n" id="cn-recovery">—</span>
         </button>
       </div>
 
-      <!-- Notifications list -->
+      <?php /* Notifications list */ ?>
       <div class="notif-page-card" id="notifPageCard">
-        <!-- Loading shimmer -->
+        <?php /* Loading shimmer */ ?>
         <div id="pageLoader" style="padding:16px;">
           <?php for($i=0;$i<5;$i++): ?>
           <div class="notif-loader-row">
@@ -130,10 +134,10 @@ $user_name   = $_SESSION['user_name'] ?? 'User';
           <?php endfor; ?>
         </div>
 
-        <!-- Populated by JS -->
+        <?php /* Populated by JS */ ?>
         <div id="notifPageList" style="display:none;"></div>
 
-        <!-- Empty state -->
+        <?php /* Empty state */ ?>
         <div class="notif-empty" id="notifPageEmpty" style="display:none;">
           <i class="fa-solid fa-bell-slash"></i>
           <h4>No notifications</h4>
@@ -141,7 +145,7 @@ $user_name   = $_SESSION['user_name'] ?? 'User';
         </div>
       </div>
 
-      <!-- Pagination -->
+      <?php /* Pagination */ ?>
       <div id="notifPagination" style="display:flex;align-items:center;justify-content:center;gap:10px;margin-top:18px;display:none;">
         <button class="btn btn-sm" id="prevBtn" onclick="changePage(-1)" disabled>
           <i class="fa-solid fa-chevron-left"></i> Previous
@@ -152,12 +156,12 @@ $user_name   = $_SESSION['user_name'] ?? 'User';
         </button>
       </div>
 
-    </div><!-- /page-body -->
-  </div><!-- /main-content -->
-</div><!-- /app-shell -->
+    </div><?php /* /page-body */ ?>
+  </div><?php /* /main-content */ ?>
+</div><?php /* /app-shell */ ?>
 
 <div class="toast-stack" id="toastStack"></div>
-<script src="../assets/js/spotit.js"></script>
+<script src="<?= spotit_asset('js/spotit.js') ?>"></script>
 <script>
 startLiveClock('liveClock');
 
@@ -173,6 +177,7 @@ const TYPE_GROUPS = {
   claim:       ['new_claim','claim_approved','claim_rejected','claim_completed'],
   announcement:['new_announcement'],
   recovery:    ['item_recovered'],
+  posts:       ['listing_review','post_approved','post_rejected','post_archived','post_removed','post_comment','post_upvotes','post_reported'],
 };
 
 /* ── Load on page open ── */
@@ -239,12 +244,13 @@ function _buildTypeParam(filter) {
 function _renderGrouped(notifications) {
   const groups = {};
   notifications.forEach(n => {
-    const date = new Date(n.created_at.replace(' ', 'T'));
-    const today     = new Date(); today.setHours(0,0,0,0);
-    const yesterday = new Date(today); yesterday.setDate(today.getDate()-1);
+    const date = spotitParseTs(n.created_at);
+    const dayKey = spotitDayKey(date);
+    const todayKey = spotitDayKey(Date.now());
+    const yesterdayKey = spotitDayKey(Date.now() - 86400000);
     let label;
-    if (date >= today)     label = 'Today';
-    else if (date >= yesterday) label = 'Yesterday';
+    if (dayKey === todayKey)          label = 'Today';
+    else if (dayKey === yesterdayKey) label = 'Yesterday';
     else label = date.toLocaleDateString('en-PH', { weekday:'long', month:'long', day:'numeric', year:'numeric' });
     (groups[label] = groups[label] || []).push(n);
   });
@@ -256,7 +262,7 @@ function _renderGrouped(notifications) {
 }
 
 function _updatePillCounts(all) {
-  const counts = { detection:0, claim:0, announcement:0, recovery:0 };
+  const counts = { detection:0, claim:0, announcement:0, recovery:0, posts:0 };
   all.forEach(n => {
     Object.entries(TYPE_GROUPS).forEach(([group, types]) => {
       if (types.includes(n.type)) counts[group]++;
@@ -267,6 +273,7 @@ function _updatePillCounts(all) {
   document.getElementById('cn-claim').textContent        = counts.claim;
   document.getElementById('cn-announcement').textContent = counts.announcement;
   document.getElementById('cn-recovery').textContent     = counts.recovery;
+  document.getElementById('cn-posts').textContent        = counts.posts;
 }
 
 function _updateStatCards(all) {

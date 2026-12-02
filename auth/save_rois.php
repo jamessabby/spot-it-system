@@ -22,6 +22,24 @@ spotit_require_csrf();
 
 $roomId   = strtoupper(trim($_POST['room_id'] ?? 'DESK'));
 $roisJson = $_POST['rois'] ?? '';
+require_once __DIR__ . '/detector_state.php';
+
+// ── Which camera ─────────────────────────────────────────────────
+// Two-camera rooms: camera 1 = LEFT, camera 2 = RIGHT. Each camera has its own
+// ROI file (data/rois/<ROOM>.json / <ROOM>_CAM02.json) and its own rows in
+// registered_lab_items (camera_no), so saving one side never touches the other.
+// Labels get the side prefix L_ / R_, which keeps every zone label unique in
+// the room — the designated-camera rule that prevents duplicate events.
+// One-camera rooms behave exactly as before: no prefix, whole room replaced.
+$camera = detector_camera_param();
+$camStmt = $monitorPdo->prepare("SELECT camera_count FROM rooms WHERE room_id = ? LIMIT 1");
+$camStmt->execute([$roomId]);
+$twoCams = (int)($camStmt->fetchColumn() ?: 1) === 2;
+if ($camera === 2 && !$twoCams) {
+    ms_json(['success' => false, 'message' => "{$roomId} is set to 1 camera. Set it to 2 cameras in Room Setup first."]);
+}
+$fileKey = detector_key($roomId, $camera);
+$sidePrefix = $twoCams ? ($camera === 2 ? 'R_' : 'L_') : '';
 
 $rois = json_decode($roisJson, true);
 if (!is_array($rois)) {
@@ -34,9 +52,8 @@ if (!is_array($rois)) {
 // resolution change or a silent stream2 fallback) instead of silently comparing
 // the wrong pixels. If the baseline is missing, the stamp is omitted and main.py
 // treats the file as legacy — it never guesses a size.
-require_once __DIR__ . '/detector_state.php';
 $frameW = $frameH = null;
-$baselineFile = detector_baseline_copy_file($roomId);
+$baselineFile = detector_baseline_copy_file($fileKey);
 if (is_file($baselineFile) && ($dims = @getimagesize($baselineFile))) {
     [$frameW, $frameH] = [(int)$dims[0], (int)$dims[1]];
 }
@@ -44,8 +61,13 @@ if (is_file($baselineFile) && ($dims = @getimagesize($baselineFile))) {
 // Format Python ROI payload
 $pyRois = [];
 foreach ($rois as $r) {
+    $label = trim($r['label'] ?? 'object');
+    if ($sidePrefix !== '') {
+        // Re-prefix: a zone copied or renamed from the other side keeps one prefix.
+        $label = $sidePrefix . preg_replace('/^([LR]_)+/i', '', $label);   // all repeated prefixes (L_L_x -> L_x)
+    }
     $entry = [
-        'label' => trim($r['label'] ?? 'object'),
+        'label' => $label,
         'tier'  => trim($r['tier'] ?? 'tier1'),
         'x'     => (int)($r['x'] ?? 0),
         'y'     => (int)($r['y'] ?? 0),
@@ -60,13 +82,9 @@ foreach ($rois as $r) {
 }
 
 // 1. Write to per-room JSON file for Python main.py detector
-if ($roomId === 'DESK') {
-    $targetJson = __DIR__ . '/../rois.json';
-} else {
-    $targetJson = __DIR__ . "/../rois_{$roomId}.json";
-}
+$targetJson = __DIR__ . "/../data/rois/{$fileKey}.json";
 if (@file_put_contents($targetJson, json_encode($pyRois, JSON_PRETTY_PRINT)) === false) {
-    ms_json(['success' => false, 'message' => "Failed to write ROI configuration file: rois_{$roomId}.json"]);
+    ms_json(['success' => false, 'message' => "Failed to write ROI configuration file: data/rois/{$fileKey}.json"]);
 }
 
 // 2. Database Sync: registered_lab_items & rooms table
@@ -88,13 +106,18 @@ try {
     $monitorPdo->beginTransaction();
 
     // Clear previous ROI registrations for this room
-    $delStmt = $monitorPdo->prepare("DELETE FROM registered_lab_items WHERE room_id = ?");
-    $delStmt->execute([$roomId]);
+    // Two cameras: replace only this camera's zones. One camera: the whole room,
+    // exactly as before.
+    if ($twoCams) {
+        $monitorPdo->prepare("DELETE FROM registered_lab_items WHERE room_id = ? AND camera_no = ?")->execute([$roomId, $camera]);
+    } else {
+        $monitorPdo->prepare("DELETE FROM registered_lab_items WHERE room_id = ?")->execute([$roomId]);
+    }
 
     // Insert newly registered ROI items
     $insertStmt = $monitorPdo->prepare("
-        INSERT INTO registered_lab_items (room_id, item_name, roi_label, expected_count, tier, bounding_box, registered_by, registered_at)
-        VALUES (?, ?, ?, 1, ?, ?, ?, NOW())
+        INSERT INTO registered_lab_items (room_id, item_name, roi_label, camera_no, expected_count, tier, bounding_box, registered_by, registered_at)
+        VALUES (?, ?, ?, ?, 1, ?, ?, ?, NOW())
     ");
 
     $registeredBy = $_SESSION['user_id'] ?? null;
@@ -108,6 +131,7 @@ try {
             $roomId,
             ucwords(str_replace('_', ' ', $label)),
             $label,
+            $camera,
             $tier,
             $bbox,
             $registeredBy
@@ -120,21 +144,28 @@ try {
         SET baseline_count = ?, monitoring_status = 'active', last_calibrated = NOW()
         WHERE room_id = ?
     ");
-    $updateRoom->execute([count($pyRois), $roomId]);
+    // Baseline count = every registered zone in the room, both cameras.
+    $cnt = $monitorPdo->prepare("SELECT COUNT(*) FROM registered_lab_items WHERE room_id = ?");
+    $cnt->execute([$roomId]);
+    $updateRoom->execute([(int)$cnt->fetchColumn(), $roomId]);
 
     $monitorPdo->commit();
 
     // 3. Write dynamic reload signal to detection_mode.json so main.py immediately reloads
-    $dmFile = __DIR__ . '/../detection_mode.json';
+    $dmFile = __DIR__ . '/../data/detection_mode.json';
     if (file_exists($dmFile)) {
         $dm = json_decode(file_get_contents($dmFile), true) ?: [];
         $dm['reset_rois'] = true;
         $dm['reset_paused'] = true;
+        $dm = detector_tag_signal($dm, 'reset', $roomId);
         $dm['updated_at'] = date('Y-m-d H:i:s');
         @file_put_contents($dmFile, json_encode($dm, JSON_PRETTY_PRINT));
     }
 
-    ms_json(['success' => true, 'message' => 'ROI configurations saved successfully.']);
+    ms_log_action($monitorPdo, $roomId, 'zones_saved', count($pyRois) . " zone(s) saved for {$roomId} camera {$camera}" . ' by ' . ($_SESSION['user_name'] ?? 'admin') . '.');
+    ms_json(['success' => true, 'message' => $twoCams
+        ? 'Camera ' . $camera . ' (' . detector_camera_side($camera) . ') zones saved.'
+        : 'ROI configurations saved successfully.']);
 
 } catch (Throwable $e) {
     if ($monitorPdo->inTransaction()) {

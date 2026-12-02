@@ -1,0 +1,99 @@
+@import url('../variables.css');
+
+/* =============================================================
+   S.P.O.T.-IT — Camera Setup (pages/camera-setup.php)
+   Same language as the other admin pages: plain panels with a border, flat
+   buttons from dashboard.css, colour only where it means something. The
+   LEFT/RIGHT cards keep yellow/red because those are the box colours the
+   detector draws on each camera's video.
+   ============================================================= */
+.cs-page { color: var(--text-primary); }
+
+/* Room header */
+.csx-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 14px; }
+.csx-head .rm-back { font-size: .86rem; font-weight: 700; color: var(--green-main); text-decoration: none; white-space: nowrap; }
+.csx-head .rm-back:hover { text-decoration: underline; }
+.csx-room { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; padding-left: 14px; border-left: 1px solid var(--border-mid); }
+.csx-room code { font-family: var(--font-mono); font-size: 1rem; color: var(--green-dark); background: none; padding: 0; }
+
+.csx-room b { font-family: var(--font-heading); font-size: 1.15rem; font-weight: 600; }
+.csx-room span { font-size: .82rem; color: var(--text-dim); }
+.csx-edit { margin-left: auto; }
+.csx-empty { padding: 28px; text-align: center; color: var(--text-dim); background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius-lg); }
+.csx-empty a { color: var(--green-main); font-weight: 700; }
+
+/* LEFT / RIGHT camera cards */
+.cs-cam-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px; }
+.cs-cam {
+  display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto auto auto; column-gap: 10px; row-gap: 4px; align-items: center;
+  padding: 12px 14px; border-radius: var(--radius-lg); border: 1px solid var(--border); background: var(--bg-surface);
+  text-decoration: none; color: var(--text-primary); transition: border-color var(--transition), box-shadow var(--transition);
+}
+.cs-cam:hover { color: var(--text-primary); border-color: var(--border-mid); }
+.cs-cam > i { grid-row: 1 / 3; width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: .9rem; }
+.cs-cam span { font-size: .9rem; }
+.cs-cam small { font-size: .74rem; color: var(--text-dim); }
+.cs-cam.is-l > i { background: #fff6d6; color: #8a6100; }
+.cs-cam.is-r > i { background: #fde8e7; color: #b42318; }
+.cs-cam.is-l.active { border-color: #e0b43a; box-shadow: 0 0 0 3px rgba(224,180,58,.18); }
+.cs-cam.is-r.active { border-color: #e0605a; box-shadow: 0 0 0 3px rgba(224,96,90,.16); }
+.cs-cam-thumb { grid-column: 1 / 3; display: flex; align-items: center; justify-content: center; aspect-ratio: 16 / 9; max-height: 150px; border-radius: 8px; overflow: hidden; background: #0b0f12; margin-top: 6px; }
+.cs-cam-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cs-cam-thumb em { color: #9aa5ad; font-size: .74rem; font-style: normal; }
+.cs-cam-facts { grid-column: 1 / 3; display: flex; flex-wrap: wrap; gap: 6px; font-size: .72rem; font-weight: 600; }
+.cs-cam-facts span { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg-surface); font-size: .72rem; }
+.cs-cam-facts .is-ok  { color: var(--ok); border-color: var(--ok-border); }
+.cs-cam-facts .is-off { color: var(--text-dim); }
+.cs-cam-facts i.fa-circle { font-size: .45rem; }
+
+/* Layout */
+.setup-grid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
+@media (max-width: 1000px) { .setup-grid { grid-template-columns: 1fr; } }
+.csx-panel { background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius-lg); }
+.csx-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 12px 16px; border-bottom: 1px solid var(--border); }
+.csx-panel-head h2 { margin: 0; font-family: var(--font-heading); font-size: 1.05rem; font-weight: 600; }
+.csx-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.csx-video { padding: 14px; }
+#setupVideoBox { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 8px; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+#previewCanvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 10; }
+#setupFeedCard:fullscreen { display: flex; flex-direction: column; border-radius: 0; }
+#setupFeedCard:fullscreen .csx-video { flex: 1; display: flex; align-items: center; }
+
+/* Side panel */
+.csx-side { display: flex; flex-direction: column; gap: 14px; }
+.csx-side .csx-panel { padding: 14px 16px; }
+.csx-side-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.csx-side-title { margin: 0 0 10px; font-family: var(--font-heading); font-size: 1rem; font-weight: 600; }
+.csx-facts { margin: 0; display: flex; flex-direction: column; }
+.csx-facts > div { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-top: 1px solid var(--border); font-size: .86rem; }
+.csx-facts > div:first-child { border-top: 0; padding-top: 0; }
+.csx-facts dt { font-weight: 600; color: var(--text-dim); }
+.csx-facts dd { margin: 0; text-align: right; color: var(--text-primary); }
+.csx-facts dd .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: currentColor; margin-right: 6px; vertical-align: middle; }
+.csx-facts dd.is-ok { color: var(--ok); font-weight: 700; }
+.csx-facts dd.is-off { color: var(--text-dim); font-weight: 700; }
+.is-bad { color: var(--alert); }
+.csx-hint { display: flex; gap: 8px; margin: 10px 0 0; padding: 9px 11px; border-radius: 9px; font-size: .8rem; line-height: 1.45; }
+.csx-hint.is-bad { background: var(--alert-bg); border: 1px solid var(--alert-border); color: var(--alert); }
+.csx-hint.is-warn { background: var(--warn-bg); border: 1px solid var(--warn-border); color: var(--text-primary); }
+.csx-hint.is-warn i { color: var(--warn); }
+.csx-link { border: 0; background: none; padding: 0; font-size: .82rem; font-weight: 700; color: var(--green-main); cursor: pointer; }
+.csx-link:hover { text-decoration: underline; }
+.csx-link.is-danger { color: var(--alert); }
+.csx-none { margin: 0; font-size: .84rem; color: var(--text-dim); }
+.csx-zones { list-style: none; margin: 0; padding: 0; max-height: 360px; overflow-y: auto; }
+.csx-zones li { display: flex; justify-content: space-between; gap: 10px; padding: 7px 0; border-top: 1px solid var(--border); font-size: .86rem; }
+.csx-zones li:first-child { border-top: 0; padding-top: 0; }
+.csx-zones span { font-family: var(--font-mono); font-size: .8rem; overflow-wrap: anywhere; }
+.csx-zones small { font-size: .76rem; color: var(--text-dim); white-space: nowrap; }
+
+/* Zone editor (pop-up) */
+.editor-canvas-wrap { position: relative; display: inline-block; cursor: crosshair; user-select: none; background: #111; border: 1px solid var(--border); border-radius: 6px; }
+.roi-tag { font-size: .65rem; padding: 2px 6px; border-radius: 4px; font-weight: 700; text-transform: uppercase; font-family: var(--font-mono); }
+
+@media (max-width: 640px) {
+  .cs-cam-switch { grid-template-columns: 1fr; }
+  .csx-room { border-left: 0; padding-left: 0; }
+  .csx-edit { margin-left: 0; }
+}
+.csx-facts dd a { color: var(--text-primary); text-decoration: underline dotted; text-underline-offset: 3px; }
